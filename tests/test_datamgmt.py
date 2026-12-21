@@ -45,9 +45,23 @@ def test_move_batch_and_cleanup_empty_account(session):
 def test_move_batch_removes_duplicates(session):
     c = client(session)
     upload(c, ("a.csv", A))
-    upload(c, ("a-kopi.csv", A), target_0="ny")
-    copy = session.scalar(select(ImportBatch).where(ImportBatch.filename == "a-kopi.csv"))
+    # Ny import av samme fil til en ny konto havner nå på riktig konto. Lag derfor
+    # en kopi på en annen konto direkte, slik eldre versjoner av appen kunne gjøre.
     first = session.scalar(select(Account).where(Account.name == "Brukskonto"))
+    other = Account(name="Konto 2")
+    session.add(other)
+    session.flush()
+    copy = ImportBatch(account_id=other.id, filename="a-kopi.csv", rows_total=2, rows_inserted=2)
+    session.add(copy)
+    session.flush()
+    for tx in session.scalars(select(Transaction).where(Transaction.account_id == first.id)).all():
+        session.add(Transaction(account_id=other.id, import_batch_id=copy.id, date=tx.date,
+                                description=tx.description, amount=tx.amount,
+                                dedupe_key=tx.dedupe_key, occurrence=tx.occurrence))
+    session.commit()
+    page = c.get("/duplikater").text
+    assert "Samme fil på flere kontoer" in page and "a-kopi.csv" in page
+    assert page.count("Flytt til ") == 1
     r = c.post(f"/import/{copy.id}/flytt", data={"konto": str(first.id)})
     assert "2 fantes der fra før" in r.text
     assert count(session, Transaction) == 2

@@ -13,7 +13,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from sqlalchemy import String, case, func, or_, select, text
 from sqlalchemy.orm import Session
 
-from . import accounts, analysis, categorize, datamgmt, identify, jobs
+from . import accounts, analysis, categorize, datamgmt, duplicates, identify, jobs
 from .ai import PROVIDERS, AIError, build_provider, load_ai_config, save_ai_config
 from .config import settings
 from .db import get_session, init_db
@@ -153,11 +153,45 @@ async def import_upload(request: Request, session: Session = Depends(get_session
         identify.mark_transfers(session)
         categorize.apply_rules(session)
         ctx["ai_started"] = _start_categorization(session, only_if_pending=True)
+        ctx["possible_duplicates"] = len(duplicates.find_duplicates(session, {r.batch_id for r in results}))
     if not files:
         ctx["error"] = "Ingen fil valgt."
     ctx.update(_import_context(session))
     status = 400 if files == [] or (errors and not results) else 200
     return templates.TemplateResponse(request, "import.html", ctx, status_code=status)
+
+
+@app.get("/duplikater", response_class=HTMLResponse)
+def duplicates_page(request: Request, session: Session = Depends(get_session)):
+    pairs = duplicates.find_duplicates(session)
+    return templates.TemplateResponse(
+        request,
+        "duplicates.html",
+        {"pairs": pairs, "window": duplicates.DATE_WINDOW, "overlaps": duplicates.overlapping_batches(session)},
+    )
+
+
+@app.post("/duplikater/slett")
+def duplicates_delete(slett: int = Form(...), session: Session = Depends(get_session)):
+    if not duplicates.delete_transaction(session, slett):
+        return _back("/duplikater", "Fant ikke posten.", error=True)
+    identify.mark_transfers(session)
+    return _back("/duplikater", "Duplikaten er slettet og hoppes over ved neste import.")
+
+
+@app.post("/duplikater/slett-alle")
+def duplicates_delete_all(session: Session = Depends(get_session)):
+    pairs = duplicates.find_duplicates(session)
+    for pair in pairs:
+        duplicates.delete_transaction(session, pair.extra.id)
+    identify.mark_transfers(session)
+    return _back("/duplikater", f"{len(pairs)} duplikater slettet.")
+
+
+@app.post("/duplikater/behold")
+def duplicates_keep(a: int = Form(...), b: int = Form(...), session: Session = Depends(get_session)):
+    duplicates.ignore_pair(session, a, b)
+    return _back("/duplikater", "Begge postene beholdes, og paret vises ikke igjen.")
 
 
 def _import_context(session: Session) -> dict:
