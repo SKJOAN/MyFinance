@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block title %}Analyse – MyFinance{% endblock %}
+{% block content %}
+<h1>Analyse</h1>
+{% if not data.rows %}
+  <p class="notice">Ingen transaksjoner ennå. <a href="/import">Importer en CSV-fil</a> først.</p>
+{% else %}
+<p class="muted">Basert på {{ data.rows|length }} transaksjoner fra {{ data.first|dato }} til {{ data.last|dato }}.
+  Overføringer mellom egne kontoer er holdt utenfor.</p>
+{% if summary.pending %}
+  <p class="notice">{{ summary.pending }} av {{ summary.total }} transaksjoner mangler kategori og vises som «Ukategorisert».
+  {% if cat_job.running %}AI-en kategoriserer nå ({{ cat_job.message }}).{% else %}<a href="/kategorier">Kategoriser med AI</a> for en bedre analyse.{% endif %}</p>
+{% endif %}
+
+<h2>Sparetips og varsler</h2>
+{% if tips %}
+<div class="tips">
+  {% for t in tips %}
+  <div class="tip tip-{{ t.level }}">
+    <div class="tip-head">
+      <span class="tip-badge">{{ '⚠ Varsel' if t.level == 'warn' else 'ℹ Tips' }}</span>
+      <span class="muted small-text">{{ area_labels.get(t.area, t.area|capitalize) }}</span>
+      {% if t.yearly %}<span class="tip-amount">{{ t.yearly|kr }} kr/år</span>{% endif %}
+    </div>
+    <strong>{{ t.title }}</strong>
+    <p>{{ t.text }}</p>
+    {% if t.details %}<details><summary>Detaljer</summary><ul>{% for d in t.details %}<li>{{ d }}</li>{% endfor %}</ul></details>{% endif %}
+    {% if t.link %}<a href="{{ t.link }}" {% if t.link.startswith('http') %}target="_blank" rel="noopener"{% endif %}>{{ t.link_text or 'Se mer' }}</a>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="muted">Ingen funn ennå. Med flere måneder med data og kategorier blir tipsene bedre.</p>
+{% endif %}
+
+<h2>Forbruk per kategori over tid</h2>
+<p class="muted">Utgifter per måned, de største kategoriene hver for seg. Hold musen over for detaljer, klikk på en del for å se transaksjonene.
+  Klikk i forklaringen for å skjule eller vise en kategori.</p>
+<div class="chart-card">
+  <div class="chart-wrap tall"><canvas id="catMonthChart" role="img" aria-label="Utgifter per kategori per måned. Samme tall finnes i tabellen under."></canvas></div>
+</div>
+<details class="table-view">
+  <summary>Vis som tabell</summary>
+  <div class="scroll-x">
+  <table>
+    <thead><tr><th>Kategori</th>{% for m in monthly.months %}<th class="num">{{ m }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for s in monthly.series %}<tr><td>{{ s.name }}</td>{% for v in s['values'] %}<td class="num">{{ v|kr }}</td>{% endfor %}</tr>{% endfor %}
+    <tr><td><strong>Inntekt</strong></td>{% for v in monthly.income %}<td class="num pos">{{ v|kr }}</td>{% endfor %}</tr>
+    </tbody>
+  </table>
+  </div>
+</details>
+
+<h2>Hvor går pengene?</h2>
+<p class="muted">Snitt per måned siste {{ monthly.months|length }} måneder{% if period %} ({{ period[0]|dato }}–{{ period[1]|dato }}){% endif %}. Klikk på en kategori for å se transaksjonene.</p>
+<div class="chart-card">
+  <div class="chart-wrap" style="height: {{ [cat_chart|length * 30 + 60, 200]|max }}px"><canvas id="catChart" role="img" aria-label="Snitt per måned per kategori. Samme tall finnes i tabellen under."></canvas></div>
+</div>
+<details class="table-view">
+  <summary>Vis som tabell</summary>
+<table>
+  <thead><tr><th>Kategori</th><th>Type</th><th class="num">Snitt per måned</th><th class="num">Siste 3 mnd</th><th class="num">Endring</th><th class="num">Sum</th></tr></thead>
+  <tbody>
+  {% for s in stats %}
+    <tr>
+      <td><a href="/transaksjoner?kategori={{ s.id if s.id is not none else 'ingen' }}&overforinger=skjul">{{ s.name }}</a></td>
+      <td class="muted">{{ category_kinds.get(s.kind, '–') }}</td>
+      <td class="num">{{ s.monthly|kr }}</td>
+      <td class="num">{{ s.recent|kr }}</td>
+      <td class="num">{% if s.change is not none %}{{ '+' if s.change > 0 else '' }}{{ (s.change * 100)|round|int }} %{% else %}–{% endif %}</td>
+      <td class="num">{{ s.total|kr }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</details>
+
+<h2 id="faste">Faste utgifter og abonnementer</h2>
+<p class="muted">Trekk som kommer igjen jevnlig (hver måned, kvartal eller år). Funnet automatisk fra mønsteret i transaksjonene.</p>
+{% set active = recurring|selectattr('active')|list %}
+{% if active %}
+<p>{{ active|length }} aktive faste trekk, til sammen omtrent <strong>{{ active|sum(attribute='yearly')|kr }} kr i året</strong>
+  ({{ (active|sum(attribute='yearly') / 12)|kr }} kr per måned).</p>
+{% endif %}
+<table>
+  <thead><tr><th>Mottaker</th><th>Kategori</th><th>Hvor ofte</th><th class="num">Typisk beløp</th><th class="num">Per år</th><th>Sist</th><th></th></tr></thead>
+  <tbody>
+  {% for r in recurring %}
+    <tr{% if not r.active %} class="transfer"{% endif %}>
+      <td><a href="/transaksjoner?q={{ r.name|urlencode }}">{{ r.name|pen }}</a>
+        {% if r.area %}<span class="tag">{{ area_labels[r.area] }}</span>{% endif %}</td>
+      <td class="muted">{{ r.category }}</td>
+      <td>hver {{ r.period }}</td>
+      <td class="num">{{ r.typical|kr }}</td>
+      <td class="num">{{ r.yearly|kr }}</td>
+      <td>{{ r.last_date|dato }}</td>
+      <td>{% if not r.active %}<span class="muted">avsluttet?</span>{% elif r.price_change %}<span class="tag tag-warn" title="Var {{ r.previous_amount|kr }} kr">▲ {{ (r.price_change * 100)|round|int }} % dyrere</span>{% endif %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="muted">Fant ingen faste trekk ennå. Det trengs minst tre måneder med data.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>AI-vurdering</h2>
+<div class="card ai-card" id="ai-status" data-running="{{ 'true' if job.running else 'false' }}">
+  <div style="flex:1">
+  {% if job.running %}
+    <p id="ai-message">{{ job.message }}</p>
+    <div class="progress"><div class="bar indeterminate"></div></div>
+  {% elif job.error %}
+    <p class="error">AI-analysen feilet: {{ job.error }}</p>
+  {% endif %}
+  {% if ai_text %}
+    <div class="ai-text">{{ ai_text|markdown|safe }}</div>
+    <p class="muted small-text">Laget {{ ai_meta.at }} med {{ ai_meta.provider }} ({{ ai_meta.model }}). AI-en ser bare sammendraget over (summer per kategori og faste trekk), ikke enkelttransaksjoner. Tall fra AI-en er anslag.</p>
+  {% elif not job.running %}
+    <p class="muted">Be AI-en vurdere om dere betaler for mye for strøm, forsikring, abonnementer og lån sammenlignet med vanlige nivåer i Norge, og foreslå sparetiltak.</p>
+  {% endif %}
+  {% if ai.model %}
+    <form method="post" action="/analyse/ai"><button type="submit" {% if job.running %}disabled{% endif %}>{{ 'Lag ny AI-vurdering' if ai_text else 'Lag AI-vurdering' }}</button></form>
+  {% else %}
+    <p class="warn">Velg AI-leverandør og modell under <a href="/innstillinger">Innstillinger</a>.</p>
+  {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if data.rows %}
+<script src="{{ url_for('static', path='chart.umd.min.js') }}"></script>
+<script id="cat-month-data" type="application/json">{{ monthly|tojson }}</script>
+<script id="cat-data" type="application/json">{{ {'rows': cat_chart, 'fra': period[0].isoformat() if period else '', 'til': period[1].isoformat() if period else ''}|tojson }}</script>
+<script src="{{ url_for('static', path='analysis-charts.js') }}"></script>
+<script>
+  (function () {
+    const box = document.getElementById("ai-status");
+    if (!box || box.dataset.running !== "true") return;
+    const tick = async () => {
+      const s = await (await fetch("/api/analyse/status")).json();
+      const m = document.getElementById("ai-message");
+      if (m) m.textContent = s.message || "";
+      if (s.running) setTimeout(tick, 3000); else window.location.reload();
+    };
+    setTimeout(tick, 2000);
+  })();
+</script>
+{% endif %}
+{% endblock %}

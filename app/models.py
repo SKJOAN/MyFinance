@@ -1,7 +1,7 @@
 """Datamodell.
 
-Category og feltene category_id/category_source på Transaction er grunnlaget for
-AI-kategorisering i steg 2. De fylles ikke ut ennå.
+Kategorier lages av AI-en (eller brukeren). En CategoryRule knytter en mottaker
+(normalisert omtale) til en kategori, slik at hver mottaker bare må vurderes én gang.
 """
 import datetime as dt
 from decimal import Decimal
@@ -85,7 +85,36 @@ class Category(Base):
     parent_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"))
     # "ai" eller "manual"
     created_by: Mapped[str] = mapped_column(String(20), default="manual")
+    # Type kategori: "inntekt", "fast" (faste utgifter), "variabel" eller "sparing".
+    # Brukes til budsjettforslag og til å skille inntekter fra utgifter.
+    kind: Mapped[str] = mapped_column(String(20), default="variabel", server_default="variabel")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class CategoryRule(Base):
+    """Mottaker -> kategori. Gjenbrukes for nye transaksjoner fra samme mottaker.
+
+    source="ai" kan overskrives når AI-en kjøres på nytt, "manual" er rettet av brukeren
+    og vinner alltid.
+    """
+
+    __tablename__ = "category_rules"
+
+    merchant: Mapped[str] = mapped_column(String(200), primary_key=True)
+    category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"))
+    source: Mapped[str] = mapped_column(String(20), default="ai")
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+    category: Mapped[Category] = relationship()
+
+
+class Budget(Base):
+    """Månedsbudsjett per kategori, satt av brukeren (gjerne fra forslaget)."""
+
+    __tablename__ = "budgets"
+
+    category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"), primary_key=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
 
 
 class ImportBatch(Base):
@@ -127,7 +156,7 @@ class Transaction(Base):
     # ellers telles samme penger både som utgift på én konto og inntekt på en annen.
     is_transfer: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
-    # Steg 2: AI-kategorisering
+    # Kategori, satt av AI ("ai"), via mottakerregel eller rettet av brukeren ("manual")
     category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), index=True)
     category_source: Mapped[str | None] = mapped_column(String(20))  # "ai" / "manual"
 

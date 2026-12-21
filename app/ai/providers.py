@@ -38,7 +38,8 @@ class AIProvider:
     def list_models(self) -> list[str]:
         raise NotImplementedError
 
-    def complete(self, prompt: str, system: str | None = None) -> str:
+    def complete(self, prompt: str, system: str | None = None, json: bool = False) -> str:
+        """Svar på en prompt. json=True ber modellen svare med gyldig JSON der leverandøren støtter det."""
         raise NotImplementedError
 
     def _require_model(self) -> str:
@@ -66,15 +67,16 @@ class OllamaProvider(AIProvider):
         data = self._request("GET", f"{self.url}/api/tags")
         return sorted(m["name"] for m in data.get("models", []))
 
-    def complete(self, prompt: str, system: str | None = None) -> str:
+    def complete(self, prompt: str, system: str | None = None, json: bool = False) -> str:
         messages = ([{"role": "system", "content": system}] if system else []) + [
             {"role": "user", "content": prompt}
         ]
-        data = self._request(
-            "POST",
-            f"{self.url}/api/chat",
-            json={"model": self._require_model(), "messages": messages, "stream": False},
-        )
+        # Større kontekstvindu enn standard, så lange analyseprompter ikke kuttes
+        body = {"model": self._require_model(), "messages": messages, "stream": False,
+                "options": {"num_ctx": 8192}}
+        if json:
+            body["format"] = "json"
+        data = self._request("POST", f"{self.url}/api/chat", json=body)
         return data["message"]["content"]
 
 
@@ -92,10 +94,10 @@ class AnthropicProvider(AIProvider):
         data = self._request("GET", f"{self.base_url}/models", headers=self.headers, params={"limit": 100})
         return [m["id"] for m in data.get("data", [])]
 
-    def complete(self, prompt: str, system: str | None = None) -> str:
+    def complete(self, prompt: str, system: str | None = None, json: bool = False) -> str:
         body = {
             "model": self._require_model(),
-            "max_tokens": 4096,
+            "max_tokens": 8192,
             "messages": [{"role": "user", "content": prompt}],
         }
         if system:
@@ -120,16 +122,14 @@ class OpenAIProvider(AIProvider):
         ids = [m["id"] for m in data.get("data", [])]
         return sorted(i for i in ids if not any(s in i for s in self._skip))
 
-    def complete(self, prompt: str, system: str | None = None) -> str:
+    def complete(self, prompt: str, system: str | None = None, json: bool = False) -> str:
         messages = ([{"role": "system", "content": system}] if system else []) + [
             {"role": "user", "content": prompt}
         ]
-        data = self._request(
-            "POST",
-            f"{self.base_url}/chat/completions",
-            headers=self.headers,
-            json={"model": self._require_model(), "messages": messages},
-        )
+        body: dict = {"model": self._require_model(), "messages": messages}
+        if json:
+            body["response_format"] = {"type": "json_object"}
+        data = self._request("POST", f"{self.base_url}/chat/completions", headers=self.headers, json=body)
         return data["choices"][0]["message"]["content"] or ""
 
 
@@ -151,10 +151,12 @@ class GeminiProvider(AIProvider):
             if "generateContent" in m.get("supportedGenerationMethods", [])
         )
 
-    def complete(self, prompt: str, system: str | None = None) -> str:
+    def complete(self, prompt: str, system: str | None = None, json: bool = False) -> str:
         body: dict = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
         if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
+        if json:
+            body["generationConfig"] = {"responseMimeType": "application/json"}
         model = self._require_model().removeprefix("models/")
         data = self._request("POST", f"{self.base_url}/models/{model}:generateContent", headers=self.headers, json=body)
         candidates = data.get("candidates") or []

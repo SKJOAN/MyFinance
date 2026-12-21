@@ -13,12 +13,12 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from sqlalchemy import String, case, func, or_, select, text
 from sqlalchemy.orm import Session
 
-from . import accounts, datamgmt, identify
+from . import accounts, analysis, categorize, datamgmt, identify, jobs
 from .ai import PROVIDERS, AIError, build_provider, load_ai_config, save_ai_config
 from .config import settings
 from .db import get_session, init_db
 from .importer import import_csv
-from .models import Account, ImportBatch, Transaction, TransferRule
+from .models import Account, AppSetting, Category, CategoryRule, ImportBatch, Transaction, TransferRule
 from .sparebank1 import CsvFormatError
 
 BASE_DIR = Path(__file__).parent
@@ -33,10 +33,14 @@ async def lifespan(_app: FastAPI):
 
     with SessionLocal() as session:
         identify.mark_transfers(session)
+        categorize.apply_rules(session)
     yield
 
 
 app = FastAPI(title="MyFinance", lifespan=lifespan)
+# Bakgrunnsjobber bruker egne databasesesjoner. Testene kan bytte disse ut.
+app.state.job_session_factory = None
+app.state.jobs_background = True
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
@@ -54,6 +58,11 @@ templates.env.globals["app_branch"] = settings.branch
 templates.env.filters["kontonr"] = accounts.format_number
 templates.env.globals["numbers_in"] = accounts.numbers_in
 templates.env.filters["dato"] = lambda d: d.strftime("%d.%m.%Y") if d else ""
+templates.env.filters["kr"] = lambda v: f"{float(v or 0):,.0f}".replace(",", "\u00a0")
+templates.env.filters["markdown"] = analysis.simple_markdown
+templates.env.filters["mottaker"] = categorize.display_merchant
+templates.env.filters["pen"] = analysis.pretty
+templates.env.globals["category_kinds"] = categorize.KINDS
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -142,6 +151,8 @@ async def import_upload(request: Request, session: Session = Depends(get_session
     if results:
         ctx["identified"] = identify.assign_account_numbers(session)
         identify.mark_transfers(session)
+        categorize.apply_rules(session)
+        ctx["ai_started"] = _start_categorization(session, only_if_pending=True)
     if not files:
         ctx["error"] = "Ingen fil valgt."
     ctx.update(_import_context(session))
@@ -165,6 +176,7 @@ def _import_context(session: Session) -> dict:
 def import_distribute(session: Session = Depends(get_session)):
     changes = identify.distribute_batches(session)
     identify.mark_transfers(session)
+    categorize.apply_rules(session)
     if not changes:
         return _back("/import", "Fant ingen importer som kunne knyttes sikkert til et kontonummer.", error=True)
     return _back("/import", "Kontoer funnet: " + "; ".join(changes))
@@ -177,10 +189,15 @@ def transactions(
     fra: date | None = None,
     til: date | None = None,
     overforinger: str = "vis",
+    kategori: str = "",
     side: int = 1,
     session: Session = Depends(get_session),
 ):
     stmt = select(Transaction)
+    if kategori == "ingen":
+        stmt = stmt.where(Transaction.category_id.is_(None), Transaction.is_transfer.is_(False))
+    elif kategori.isdigit():
+        stmt = stmt.where(Transaction.category_id == int(kategori))
     if overforinger == "skjul":
         stmt = stmt.where(Transaction.is_transfer.is_(False))
     elif overforinger == "bare":
@@ -230,6 +247,8 @@ def transactions(
             "total_sum": total_sum,
             "transfer_sum": transfer_sum,
             "overforinger": overforinger,
+            "kategori": kategori,
+            "categories": session.scalars(select(Category).order_by(Category.name)).all(),
             "pages": max(1, -(-total // PAGE_SIZE)),
         },
     )
@@ -256,6 +275,7 @@ def import_move(batch_id: int, konto: str = Form(...), session: Session = Depend
     except ValueError as exc:
         return _back("/import", str(exc), error=True)
     identify.mark_transfers(session)
+    categorize.apply_rules(session)
     msg = f"Flyttet {moved} transaksjoner til {account.name}."
     if removed:
         msg += f" {removed} fantes der fra før og ble fjernet som duplikater."
@@ -269,6 +289,7 @@ def import_delete(batch_id: int, session: Session = Depends(get_session)):
     except ValueError as exc:
         return _back("/import", str(exc), error=True)
     identify.mark_transfers(session)
+    categorize.apply_rules(session)
     return _back("/import", f"Importen er slettet ({count} transaksjoner).")
 
 
@@ -279,6 +300,7 @@ def account_delete(account_id: int, session: Session = Depends(get_session)):
     except ValueError as exc:
         return _back("/kontonumre", str(exc), error=True)
     identify.mark_transfers(session)
+    categorize.apply_rules(session)
     return _back("/kontonumre", f"Kontoen er slettet ({count} transaksjoner).")
 
 
@@ -323,6 +345,7 @@ async def data_restore(request: Request, session: Session = Depends(get_session)
         session.rollback()
         return _back("/data", f"Kunne ikke gjenopprette: {exc}", error=True)
     identify.mark_transfers(session)
+    categorize.apply_rules(session)
     return _back("/data", f"Gjenopprettet {result['transactions']} transaksjoner på {result['accounts']} kontoer.")
 
 
@@ -345,6 +368,7 @@ def transfer_rule_add(kind: str = Form(...), value: str = Form(...), tilbake: st
     except ValueError as exc:
         return _back(back, str(exc), error=True)
     count = identify.mark_transfers(session)
+    categorize.apply_rules(session)
     shown = accounts.format_number(value) if kind == "konto" else value
     return _back(back, f"«{shown}» regnes nå som overføring mellom egne kontoer. {count} poster er merket som overføring.")
 
@@ -353,6 +377,7 @@ def transfer_rule_add(kind: str = Form(...), value: str = Form(...), tilbake: st
 def transfer_rule_remove(rule_id: int, session: Session = Depends(get_session)):
     identify.remove_rule(session, rule_id)
     identify.mark_transfers(session)
+    categorize.apply_rules(session)
     return _back("/kontonumre", "Regelen er fjernet.")
 
 
@@ -397,6 +422,7 @@ async def account_numbers_save(request: Request, session: Session = Depends(get_
         return templates.TemplateResponse(request, "accounts.html", _accounts_context(session, error=error), status_code=400)
     accounts.save_aliases(session, names)
     identify.mark_transfers(session)
+    categorize.apply_rules(session)
     return templates.TemplateResponse(request, "accounts.html", _accounts_context(session, saved=True))
 
 
@@ -491,3 +517,252 @@ def ai_status(session: Session = Depends(get_session)):
     except AIError as exc:
         result["error"] = str(exc)
     return JSONResponse(result)
+
+
+# ---------- Kategorisering ----------
+
+def _job_args() -> dict:
+    return {"session_factory": app.state.job_session_factory, "background": app.state.jobs_background}
+
+
+def _categorization_work(session: Session, progress) -> dict:
+    config = load_ai_config(session)
+    provider = build_provider(config)
+    return categorize.categorize_all(session, provider, progress)
+
+
+def _start_categorization(session: Session, only_if_pending: bool = False) -> bool:
+    """Starter AI-kategorisering i bakgrunnen hvis AI er satt opp."""
+    if not load_ai_config(session).is_configured:
+        return False
+    if only_if_pending and not categorize.pending_merchants(session):
+        return False
+    return jobs.start("kategorisering", _categorization_work, **_job_args())
+
+
+@app.get("/kategorier", response_class=HTMLResponse)
+def categories_page(request: Request, q: str = "", session: Session = Depends(get_session)):
+    cats = session.scalars(select(Category).order_by(Category.name)).all()
+    rules_q = select(CategoryRule).order_by(CategoryRule.merchant)
+    if q:
+        rules_q = rules_q.where(CategoryRule.merchant.ilike(f"%{q.casefold()}%"))
+    rules = session.scalars(rules_q.limit(300)).all()
+    config = load_ai_config(session)
+    return templates.TemplateResponse(request, "categories.html", {
+        "categories": cats,
+        "usage": categorize.category_usage(session),
+        "rules": rules,
+        "rule_count": session.scalar(select(func.count()).select_from(CategoryRule)),
+        "q": q,
+        "summary": categorize.summary(session),
+        "pending": len(categorize.pending_merchants(session)),
+        "job": jobs.status("kategorisering"),
+        "ai": config,
+        "ai_label": PROVIDERS[config.provider].label if config.provider in PROVIDERS else config.provider,
+    })
+
+
+@app.post("/kategorier/kjor")
+def categories_run(session: Session = Depends(get_session)):
+    if not load_ai_config(session).is_configured:
+        return _back("/kategorier", "Velg AI-leverandør og modell under Innstillinger først.", error=True)
+    if not _start_categorization(session):
+        return _back("/kategorier", "Kategoriseringen kjører allerede.")
+    return _back("/kategorier", "AI-kategoriseringen er startet.")
+
+
+@app.get("/api/kategorisering/status")
+def categories_status(session: Session = Depends(get_session)):
+    return JSONResponse({**categorize.summary(session), "job": jobs.status("kategorisering")})
+
+
+@app.post("/kategorier/ny")
+def category_create(navn: str = Form(...), type: str = Form("variabel"), session: Session = Depends(get_session)):
+    try:
+        cat = categorize.get_or_create_category(session, navn, type, created_by="manual")
+    except ValueError as exc:
+        return _back("/kategorier", str(exc), error=True)
+    session.commit()
+    return _back("/kategorier", f"Kategorien «{cat.name}» finnes nå.")
+
+
+@app.post("/kategorier/nullstill")
+def categories_reset(session: Session = Depends(get_session)):
+    count = categorize.reset_ai(session)
+    return _back("/kategorier", f"Fjernet {count} kategoriseringer gjort av AI-en. Dine egne rettinger er beholdt.")
+
+
+@app.post("/kategorier/regel")
+def category_rule_set(mottaker: str = Form(...), kategori: str = Form(""), session: Session = Depends(get_session)):
+    rule = session.get(CategoryRule, mottaker)
+    if kategori.isdigit() and session.get(Category, int(kategori)):
+        categorize.set_rule(session, mottaker, session.get(Category, int(kategori)), "manual")
+    elif rule:
+        session.delete(rule)
+    session.commit()
+    categorize.apply_rules(session)
+    return _back("/kategorier", f"Kategorien for «{categorize.display_merchant(mottaker)}» er lagret.")
+
+
+@app.post("/kategorier/{category_id}")
+def category_update(category_id: int, navn: str = Form(...), type: str = Form(""),
+                    session: Session = Depends(get_session)):
+    try:
+        msg = categorize.rename_category(session, category_id, navn, type)
+    except ValueError as exc:
+        return _back("/kategorier", str(exc), error=True)
+    return _back("/kategorier", msg)
+
+
+@app.post("/kategorier/{category_id}/slett")
+def category_delete(category_id: int, session: Session = Depends(get_session)):
+    try:
+        categorize.delete_category(session, category_id)
+    except ValueError as exc:
+        return _back("/kategorier", str(exc), error=True)
+    return _back("/kategorier", "Kategorien er slettet. Transaksjonene er uten kategori til AI-en kjøres igjen.")
+
+
+@app.post("/transaksjoner/{tx_id}/kategori")
+def transaction_category(tx_id: int, kategori: str = Form(""), ny_kategori: str = Form(""),
+                         omfang: str = Form("alle"), tilbake: str = Form("/transaksjoner"),
+                         session: Session = Depends(get_session)):
+    back = tilbake if tilbake.startswith("/") else "/transaksjoner"
+    tx = session.get(Transaction, tx_id)
+    if tx is None:
+        return _back(back, "Fant ikke transaksjonen.", error=True)
+    if tx.is_transfer:
+        return _back(back, "Overføringer mellom egne kontoer får ikke kategori.", error=True)
+    category = None
+    try:
+        if ny_kategori.strip():
+            kind = "inntekt" if tx.amount > 0 else "variabel"
+            category = categorize.get_or_create_category(session, ny_kategori, kind, created_by="manual")
+        elif kategori.isdigit():
+            category = session.get(Category, int(kategori))
+    except ValueError as exc:
+        return _back(back, str(exc), error=True)
+    count = categorize.set_transaction_category(session, tx, category, "en" if omfang == "en" else "alle")
+    name = category.name if category else "ingen kategori"
+    if omfang == "en":
+        msg = f"Transaksjonen har fått {name}."
+    else:
+        msg = f"Alle poster fra «{categorize.display_merchant(categorize.merchant_key(tx))}» har fått {name} ({count} endret)."
+    sep = "&" if "?" in back else "?"
+    from urllib.parse import urlencode
+
+    return RedirectResponse(f"{back}{sep}{urlencode({'melding': msg})}#t{tx.id}", status_code=303)
+
+
+# ---------- Analyse ----------
+
+AI_TEXT_KEY = "analyse.ai_tekst"
+AI_META_KEY = "analyse.ai_meta"
+
+
+def _analysis_bundle(session: Session) -> dict:
+    data = analysis.load(session)
+    stats = analysis.category_stats(data)
+    recurrings = analysis.recurring(data)
+    tip_list = analysis.tips(data, recurrings, stats)
+    budget = analysis.budget_proposal(session, data)
+    return {"data": data, "stats": stats, "recurring": recurrings, "tips": tip_list, "budget": budget}
+
+
+def _ai_analysis_work(session: Session, progress) -> dict:
+    import json
+
+    config = load_ai_config(session)
+    provider = build_provider(config)
+    progress(0, 1, f"Spør {PROVIDERS[config.provider].label} ({config.model}) …")
+    b = _analysis_bundle(session)
+    if not b["data"].rows:
+        raise AIError("Ingen transaksjoner å analysere.")
+    answer = provider.complete(
+        analysis.ai_prompt(b["data"], b["stats"], b["recurring"], b["tips"], b["budget"]),
+        system="Du er en nøktern norsk privatøkonom. Du svarer på norsk bokmål.",
+    )
+    meta = {"model": config.model, "provider": PROVIDERS[config.provider].label,
+            "at": date.today().strftime("%d.%m.%Y")}
+    for key, value in ((AI_TEXT_KEY, answer.strip()), (AI_META_KEY, json.dumps(meta, ensure_ascii=False))):
+        row = session.get(AppSetting, key)
+        if row:
+            row.value = value
+        else:
+            session.add(AppSetting(key=key, value=value))
+    session.commit()
+    progress(1, 1, "Ferdig")
+    return {"chars": len(answer)}
+
+
+@app.get("/analyse", response_class=HTMLResponse)
+def analysis_page(request: Request, session: Session = Depends(get_session)):
+    import json
+
+    b = _analysis_bundle(session)
+    data = b["data"]
+    meta_row = session.get(AppSetting, AI_META_KEY)
+    text_row = session.get(AppSetting, AI_TEXT_KEY)
+    stats = b["stats"]
+    months12 = analysis.available_months(data, 12)
+    return templates.TemplateResponse(request, "analysis.html", {
+        **b,
+        "monthly": analysis.monthly_chart(data),
+        "cat_chart": [{"id": s.id if s.id is not None else "ingen", "name": s.name, "monthly": round(s.monthly, 2),
+                       "recent": round(s.recent, 2), "change": s.change} for s in stats],
+        "period": (analysis.month_range(months12[0])[0], analysis.month_range(months12[-1])[1]) if months12 else None,
+        "summary": categorize.summary(session),
+        "ai": load_ai_config(session),
+        "ai_text": text_row.value if text_row else None,
+        "ai_meta": json.loads(meta_row.value) if meta_row and meta_row.value else None,
+        "job": jobs.status("analyse"),
+        "cat_job": jobs.status("kategorisering"),
+        "area_labels": {**{k: v["label"] for k, v in analysis.AREAS.items()}, "gebyr": "Gebyrer"},
+    })
+
+
+@app.post("/analyse/ai")
+def analysis_ai(session: Session = Depends(get_session)):
+    if not load_ai_config(session).is_configured:
+        return _back("/analyse", "Velg AI-leverandør og modell under Innstillinger først.", error=True)
+    if not jobs.start("analyse", _ai_analysis_work, **_job_args()):
+        return _back("/analyse", "AI-analysen kjører allerede.")
+    return _back("/analyse", "AI-analysen er startet. Siden oppdateres når den er ferdig.")
+
+
+@app.get("/api/analyse/status")
+def analysis_status():
+    return JSONResponse(jobs.status("analyse"))
+
+
+# ---------- Budsjett ----------
+
+@app.get("/budsjett", response_class=HTMLResponse)
+def budget_page(request: Request, session: Session = Depends(get_session)):
+    data = analysis.load(session)
+    budget = analysis.budget_proposal(session, data)
+    chart = [
+        {"id": line.id if line.id is not None else "ingen", "name": line.name,
+         "budget": float(line.budget if line.budget is not None else line.proposal), "spent": round(line.spent_now, 2)}
+        for line in budget["lines"] if line.kind != "sparing"
+    ]
+    return templates.TemplateResponse(request, "budget.html", {"b": budget, "chart": chart,
+                                                               "summary": categorize.summary(session)})
+
+
+@app.post("/budsjett")
+async def budget_save(request: Request, session: Session = Depends(get_session)):
+    form = await request.form()
+    amounts = {int(k.removeprefix("belop_")): str(v) for k, v in form.items()
+               if k.startswith("belop_") and k.removeprefix("belop_").isdigit()}
+    analysis.save_budget(session, amounts)
+    return _back("/budsjett", "Budsjettet er lagret.")
+
+
+@app.post("/budsjett/forslag")
+def budget_use_proposal(session: Session = Depends(get_session)):
+    data = analysis.load(session)
+    proposal = analysis.budget_proposal(session, data)
+    analysis.save_budget(session, {line.id: str(line.proposal) for line in proposal["lines"]
+                                   if line.id is not None and line.proposal})
+    return _back("/budsjett", "Budsjettforslaget er tatt i bruk. Du kan justere beløpene under.")
