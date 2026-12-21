@@ -9,7 +9,9 @@
   Overføringer mellom egne kontoer er holdt utenfor.</p>
 {% if summary.pending %}
   <p class="notice">{{ summary.pending }} av {{ summary.total }} transaksjoner mangler kategori og vises som «Ukategorisert».
-  {% if cat_job.running %}AI-en kategoriserer nå ({{ cat_job.message }}).{% else %}<a href="/kategorier">Kategoriser med AI</a> for en bedre analyse.{% endif %}</p>
+  {% if cat_job.running %}AI-en kategoriserer nå ({{ cat_job.message }}).
+  {% elif cat_job.error or (cat_job.result and cat_job.result.errors) %}<span class="error">Siste AI-kategorisering feilet.</span> <a href="/kategorier">Se feilmeldingen under Kategorier</a>.
+  {% else %}<a href="/kategorier">Kategoriser med AI</a> for en bedre analyse.{% endif %}</p>
 {% endif %}
 
 <h2>Sparetips og varsler</h2>
@@ -110,7 +112,8 @@
     <p id="ai-message">{{ job.message }}</p>
     <div class="progress"><div class="bar indeterminate"></div></div>
   {% elif job.error %}
-    <p class="error">AI-analysen feilet: {{ job.error }}</p>
+    <div class="error-box"><strong>AI-vurderingen feilet</strong><p>{{ job.error }}</p>
+      <p class="small-text">Sjekk leverandør og modell under <a href="/innstillinger">Innstillinger</a> og trykk «Test».</p></div>
   {% endif %}
   {% if ai_text %}
     <div class="ai-text">{{ ai_text|markdown|safe }}</div>

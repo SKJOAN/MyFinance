@@ -13,9 +13,7 @@ Overføringer mellom egne kontoer får ingen kategori.</p>
     <div class="progress" {% if not job.running %}hidden{% endif %}><div class="bar" style="width:{{ (100 * job.done / job.total) if job.total else 3 }}%"></div></div>
     <div class="muted small-text" id="cat-message">
       {%- if job.running %}{{ job.message }}
-      {%- elif job.error %}<span class="error">Feilet: {{ job.error }}</span>
-      {%- elif job.result %}Sist kjørt: {{ job.result.done }} av {{ job.result.merchants }} mottakere fikk kategori.
-        {%- if job.result.errors %} <span class="warn">Noen bunker feilet: {{ job.result.errors|join('; ') }}</span>{% endif %}
+      {%- elif job.result %}Sist kjørt {{ job.finished_at|replace('T', ' ') }}: {{ job.result.done }} av {{ job.result.merchants }} mottakere fikk kategori.
       {%- endif %}</div>
   </div>
   <div class="row">
@@ -28,6 +26,15 @@ Overføringer mellom egne kontoer får ingen kategori.</p>
   {% endif %}
   </div>
 </div>
+{% set errs = [job.error] if job.error else (job.result.errors if job.result and job.result.errors else []) %}
+{% if errs and not job.running %}
+<div class="error-box">
+  <strong>{{ 'AI-kategoriseringen feilet' if not job.result or not job.result.done else 'Noen mottakere fikk ikke kategori' }}</strong>
+  <ul>{% for e in errs %}<li>{{ e }}</li>{% endfor %}</ul>
+  <p class="small-text">Sjekk leverandør og modell under <a href="/innstillinger">Innstillinger</a> og trykk «Test». Med Ollama hjelper det ofte å velge en mindre modell
+    (for eksempel en på 3–8 milliarder parametre). Mottakere som feilet prøves igjen neste gang du trykker «Kategoriser med AI».</p>
+</div>
+{% endif %}
 {% if ai.model %}<p class="muted small-text">Bruker {{ ai_label }} med <code>{{ ai.model }}</code>. Med en lokal modell kan det ta noen minutter første gang. Du kan gå fra siden mens den jobber.</p>{% endif %}
 
 <h2>Kategoriene</h2>

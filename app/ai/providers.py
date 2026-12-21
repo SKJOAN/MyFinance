@@ -7,11 +7,21 @@ from __future__ import annotations
 
 import httpx
 
-TIMEOUT = httpx.Timeout(10.0, read=180.0)
+# Lokale modeller på CPU kan bruke flere minutter på et svar
+READ_TIMEOUT = 600.0
+TIMEOUT = httpx.Timeout(10.0, read=READ_TIMEOUT)
 
 
 class AIError(RuntimeError):
     pass
+
+
+def _host(url: str) -> str:
+    try:
+        u = httpx.URL(url)
+        return f"{u.scheme}://{u.host}" + (f":{u.port}" if u.port else "")
+    except Exception:  # noqa: BLE001
+        return url
 
 
 def _raise_for(resp: httpx.Response) -> None:
@@ -50,8 +60,15 @@ class AIProvider:
     def _request(self, method: str, url: str, **kwargs) -> dict:
         try:
             resp = self.client.request(method, url, **kwargs)
+        except httpx.TimeoutException as exc:
+            if isinstance(exc, httpx.ConnectTimeout):
+                raise AIError(f"Får ikke kontakt med {self.label} ({_host(url)}): tidsavbrudd ved tilkobling.") from exc
+            raise AIError(
+                f"{self.label} svarte ikke innen {int(READ_TIMEOUT)} sekunder (tidsavbrudd). "
+                "Modellen er trolig for treg på denne maskinen. Prøv en mindre modell."
+            ) from exc
         except httpx.HTTPError as exc:
-            raise AIError(f"Får ikke kontakt med {self.label}: {exc or exc.__class__.__name__}") from exc
+            raise AIError(f"Får ikke kontakt med {self.label} ({_host(url)}): {exc or exc.__class__.__name__}") from exc
         _raise_for(resp)
         return resp.json()
 
@@ -97,7 +114,7 @@ class AnthropicProvider(AIProvider):
     def complete(self, prompt: str, system: str | None = None, json: bool = False) -> str:
         body = {
             "model": self._require_model(),
-            "max_tokens": 8192,
+            "max_tokens": 4096,
             "messages": [{"role": "user", "content": prompt}],
         }
         if system:
