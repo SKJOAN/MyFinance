@@ -15,7 +15,9 @@ from .models import (
     Account,
     AccountAlias,
     AppSetting,
+    Budget,
     Category,
+    CategoryRule,
     ImportBatch,
     Transaction,
     TransferRule,
@@ -98,6 +100,9 @@ def delete_all(session: Session, include_settings: bool = False) -> None:
     session.execute(delete(Account))
     session.execute(delete(AccountAlias))
     session.execute(delete(TransferRule))
+    session.execute(update(Transaction).values(category_id=None))
+    session.execute(delete(CategoryRule))
+    session.execute(delete(Budget))
     session.execute(update(Category).values(parent_id=None))
     session.execute(delete(Category))
     if include_settings:
@@ -141,6 +146,8 @@ def export_backup(session: Session) -> dict:
         "accounts": _rows(session, Account),
         "account_aliases": _rows(session, AccountAlias),
         "categories": _rows(session, Category),
+        "category_rules": _rows(session, CategoryRule),
+        "budgets": _rows(session, Budget),
         "import_batches": _rows(session, ImportBatch),
         "transactions": _rows(session, Transaction),
         "transfer_rules": _rows(session, TransferRule),
@@ -220,13 +227,22 @@ def restore_backup(session: Session, raw: bytes) -> dict[str, int]:
     category_ids: dict[int, int] = {}
     categories = data.get("categories", [])
     for row in categories:
-        cat = Category(name=row["name"], created_by=row.get("created_by") or "manual", **_ts(row, "created_at"))
+        cat = Category(name=row["name"], created_by=row.get("created_by") or "manual",
+                       kind=row.get("kind") or "variabel", **_ts(row, "created_at"))
         session.add(cat)
         session.flush()
         category_ids[row["id"]] = cat.id
     for row in categories:
         if row.get("parent_id") in category_ids:
             session.get(Category, category_ids[row["id"]]).parent_id = category_ids[row["parent_id"]]
+
+    for row in data.get("category_rules", []):
+        if row.get("category_id") in category_ids:
+            session.add(CategoryRule(merchant=row["merchant"], category_id=category_ids[row["category_id"]],
+                                     source=row.get("source") or "ai"))
+    for row in data.get("budgets", []):
+        if row.get("category_id") in category_ids:
+            session.add(Budget(category_id=category_ids[row["category_id"]], amount=Decimal(row["amount"])))
 
     batch_ids: dict[int, int] = {}
     for row in data.get("import_batches", []):

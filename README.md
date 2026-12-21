@@ -4,9 +4,8 @@ Personlig økonomi- og budsjettapp som kjører på din egen server i Docker. Du 
 transaksjoner fra nettbanken (CSV), og appen bruker AI til å analysere dem. Du velger
 selv om AI-en skal være lokal (Ollama) eller nettbasert (Claude, Gemini eller ChatGPT).
 
-**Status:** Steg 1 er på plass (oppsett, CSV-import, transaksjonsliste, interaktiv
-månedsgraf, AI-innstillinger). AI-kategorisering (steg 2) og budsjett/sparanalyse
-(steg 3) kommer.
+**Status:** Import, kontoer og overføringer (steg 1), AI-kategorisering (steg 2) og
+analyse med budsjettforslag, sparetips og varsler (steg 3) er på plass.
 
 ## Kom i gang
 
@@ -68,6 +67,24 @@ sjekken, så en transaksjon som var ubehandlet ved forrige eksport dobbeltføres
 
 **Ekte bankfiler skal aldri sjekkes inn i repoet.** `.gitignore` stopper alle `*.csv`
 utenom den anonymiserte testfilen i `tests/fixtures/`.
+
+## Kategorisering og analyse
+
+- **Kategorier** lages av AI-en. Transaksjonene grupperes per mottaker, og hver mottaker
+  vurderes bare én gang. Svaret lagres som en regel, så nye transaksjoner fra kjente
+  mottakere får kategori med en gang. Etter import starter AI-en automatisk i bakgrunnen
+  for nye mottakere. Du retter kategori direkte i transaksjonslisten (for mottakeren eller
+  bare én post), og rettingene dine overskrives aldri av AI-en.
+- **Analyse** viser forbruk per kategori over tid, hvor pengene går, faste utgifter og
+  abonnementer (funnet fra mønsteret i trekkene, med varsel om prisøkning), og sparetips
+  og varsler for strøm, forsikring, abonnementer, lån/kreditt, gebyrer og kategorier som øker.
+  Knappen **Lag AI-vurdering** sender et sammendrag (summer per kategori og faste trekk,
+  ikke enkelttransaksjoner) til AI-en for en vurdering av om dere betaler for mye.
+- **Budsjett** foreslår et månedsbudsjett per kategori, og viser forbruket denne måneden
+  mot budsjettet.
+
+Overføringer mellom egne kontoer er alltid holdt utenfor. Alle grafer viser detaljer ved
+hover, og et klikk åpner transaksjonene bak tallet.
 
 ## Produksjon og utviklingsmiljø med automatisk oppdatering
 
@@ -144,7 +161,10 @@ app/
   main.py          nettsider og API
   sparebank1.py    CSV-parser for Sparebank 1
   importer.py      import med duplikatsjekk
-  models.py        databasetabeller (inkl. kategorier for steg 2)
+  models.py        databasetabeller
+  categorize.py    AI-kategorisering, mottakerregler og retting
+  analysis.py      forbruk, faste trekk, budsjettforslag og sparetips
+  jobs.py          bakgrunnsjobber for AI
   ai/              AI-leverandører (Ollama, Claude, Gemini, ChatGPT) og innstillinger
   templates/       HTML-sider
   static/          CSS, Chart.js og grafkode

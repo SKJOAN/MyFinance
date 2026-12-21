@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}Kategorier – MyFinance{% endblock %}
+{% block content %}
+<h1>Kategorier</h1>
+<p class="muted">AI-en lager kategoriene selv og vurderer hver mottaker én gang. Nye transaksjoner fra en kjent mottaker
+får kategori med en gang, uten å spørre AI-en. Retter du en kategori, gjelder det mottakeren for alltid, og AI-en overskriver det aldri.
+Overføringer mellom egne kontoer får ingen kategori.</p>
+
+<div class="card status-card" id="cat-status" data-running="{{ 'true' if job.running else 'false' }}">
+  <div>
+    <strong id="cat-count">{{ summary.categorized }} av {{ summary.total }}</strong> transaksjoner har kategori.
+    {% if pending %}<span class="muted">{{ pending }} mottakere venter på AI-en.</span>{% endif %}
+    <div class="progress" {% if not job.running %}hidden{% endif %}><div class="bar" style="width:{{ (100 * job.done / job.total) if job.total else 3 }}%"></div></div>
+    <div class="muted small-text" id="cat-message">
+      {%- if job.running %}{{ job.message }}
+      {%- elif job.error %}<span class="error">Feilet: {{ job.error }}</span>
+      {%- elif job.result %}Sist kjørt: {{ job.result.done }} av {{ job.result.merchants }} mottakere fikk kategori.
+        {%- if job.result.errors %} <span class="warn">Noen bunker feilet: {{ job.result.errors|join('; ') }}</span>{% endif %}
+      {%- endif %}</div>
+  </div>
+  <div class="row">
+  {% if ai.model %}
+    <form method="post" action="/kategorier/kjor"><button type="submit" {% if job.running %}disabled{% endif %}>Kategoriser med AI</button></form>
+    <form method="post" action="/kategorier/nullstill" data-confirm="Fjerne alt AI-en har kategorisert og starte på nytt? Dine egne rettinger beholdes.">
+      <button type="submit" class="secondary">Nullstill AI-kategorier</button></form>
+  {% else %}
+    <p class="warn">Velg AI-leverandør og modell under <a href="/innstillinger">Innstillinger</a> for å kategorisere.</p>
+  {% endif %}
+  </div>
+</div>
+{% if ai.model %}<p class="muted small-text">Bruker {{ ai_label }} med <code>{{ ai.model }}</code>. Med en lokal modell kan det ta noen minutter første gang. Du kan gå fra siden mens den jobber.</p>{% endif %}
+
+<h2>Kategoriene</h2>
+<p class="muted">Endre navn eller type og trykk Lagre. Gir du en kategori samme navn som en annen, slås de sammen.</p>
+<table>
+  <thead><tr><th>Navn</th><th>Type</th><th class="num">Mottakere</th><th class="num">Poster</th><th class="num">Sum</th><th></th></tr></thead>
+  <tbody>
+  {% for c in categories %}
+    {% set u = usage.get(c.id, {'count': 0, 'sum': 0, 'merchants': 0}) %}
+    <tr>
+      <td>
+        <form method="post" action="/kategorier/{{ c.id }}" id="cat{{ c.id }}" class="inline">
+          <input name="navn" value="{{ c.name }}" aria-label="Navn" size="22">
+        </form>
+        {% if c.created_by == 'ai' %}<span class="tag" title="Laget av AI">AI</span>{% endif %}
+      </td>
+      <td>
+        <select name="type" form="cat{{ c.id }}" aria-label="Type">
+          {% for k, label in category_kinds.items() %}<option value="{{ k }}" {% if c.kind == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </td>
+      <td class="num">{{ u.merchants }}</td>
+      <td class="num"><a href="/transaksjoner?kategori={{ c.id }}">{{ u.count }}</a></td>
+      <td class="num {{ 'pos' if u.sum >= 0 else 'neg' }}">{{ u.sum|nok }}</td>
+      <td class="num">
+        <button type="submit" form="cat{{ c.id }}" class="secondary small">Lagre</button>
+        <form method="post" action="/kategorier/{{ c.id }}/slett" class="inline" data-confirm="Slette «{{ c.name }}»? Postene blir uten kategori.">
+          <button type="submit" class="secondary small">Slett</button>
+        </form>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="muted">Ingen kategorier ennå. Trykk «Kategoriser med AI», eller lag en selv under.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<form method="post" action="/kategorier/ny" class="card" style="margin-top:1rem">
+  <label>Ny kategori <input name="navn" required></label>
+  <label>Type <select name="type">{% for k, label in category_kinds.items() %}<option value="{{ k }}" {% if k == 'variabel' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <button type="submit">Legg til</button>
+</form>
+
+<h2>Mottakere</h2>
+<p class="muted">Hver mottaker har én kategori ({{ rule_count }} totalt).</p>
+<form method="get" class="filters"><input name="q" value="{{ q }}" placeholder="Søk etter mottaker"><button type="submit">Søk</button>
+  {% if q %}<a href="/kategorier">Nullstill</a>{% endif %}</form>
+<table>
+  <thead><tr><th>Mottaker</th><th>Retning</th><th>Kategori</th><th>Satt av</th></tr></thead>
+  <tbody>
+  {% for r in rules %}
+    <tr>
+      <td><a href="/transaksjoner?q={{ r.merchant|mottaker|urlencode }}">{{ r.merchant|mottaker }}</a></td>
+      <td class="muted">{{ 'inn' if r.merchant.startswith('inn:') else 'ut' }}</td>
+      <td>
+        <form method="post" action="/kategorier/regel" class="inline">
+          <input type="hidden" name="mottaker" value="{{ r.merchant }}">
+          <select name="kategori" onchange="this.form.submit()" aria-label="Kategori">
+            <option value="">– ingen –</option>
+            {% for c in categories %}<option value="{{ c.id }}" {% if r.category_id == c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+          </select>
+        </form>
+      </td>
+      <td class="muted">{{ 'AI' if r.source == 'ai' else 'Deg' }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4" class="muted">Ingen mottakere kategorisert ennå.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if rule_count > rules|length %}<p class="muted">Viser {{ rules|length }} av {{ rule_count }}. Søk for å finne flere.</p>{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Fremdrift mens AI-en jobber
+  (function () {
+    const box = document.getElementById("cat-status");
+    if (box.dataset.running !== "true") return;
+    const bar = box.querySelector(".bar"), msg = document.getElementById("cat-message"), count = document.getElementById("cat-count");
+    const tick = async () => {
+      const s = await (await fetch("/api/kategorisering/status")).json();
+      const job = s.job;
+      count.textContent = `${s.categorized} av ${s.total}`;
+      msg.textContent = job.message || "";
+      bar.style.width = (job.total ? Math.max(3, 100 * job.done / job.total) : 3) + "%";
+      if (job.running) setTimeout(tick, 2000); else window.location.reload();
+    };
+    setTimeout(tick, 1500);
+  })();
+</script>
+{% endblock %}

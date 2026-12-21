@@ -13,15 +13,24 @@
       <option value="bare" {% if overforinger == 'bare' %}selected{% endif %}>Bare overføringer</option>
     </select>
   </label>
+  <label>Kategori
+    <select name="kategori">
+      <option value="">Alle</option>
+      <option value="ingen" {% if kategori == 'ingen' %}selected{% endif %}>Uten kategori</option>
+      {% for c in categories %}<option value="{{ c.id }}" {% if kategori == c.id|string %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+  </label>
   <button type="submit">Filtrer</button>
-  {% if q or fra or til or overforinger != 'vis' %}<a href="/transaksjoner">Nullstill</a>{% endif %}
+  {% if q or fra or til or kategori or overforinger != 'vis' %}<a href="/transaksjoner">Nullstill</a>{% endif %}
 </form>
 <p>{{ total }} transaksjoner. Sum uten overføringer mellom egne kontoer: <span class="{{ 'pos' if (total_sum or 0) >= 0 else 'neg' }}">{{ (total_sum or 0)|nok }} kr</span>{% if transfer_sum %} <span class="muted">(overføringer netto {{ transfer_sum|nok }} kr)</span>{% endif %}</p>
-<table>
+<p class="muted small-text">Velg kategori i listen for å rette den.
+  <label class="check inline-check"><input type="checkbox" id="omfang-en"> Rett bare den ene posten (ellers gjelder rettingen alle poster fra samme mottaker, også nye)</label></p>
+<table class="tx-table">
   <thead><tr><th>Dato</th><th>Omtale</th><th>Konto</th><th>Kategori</th><th class="num">Beløp</th></tr></thead>
   <tbody>
   {% for t in rows %}
-    <tr{% if t.is_transfer %} class="transfer"{% endif %}>
+    <tr id="t{{ t.id }}"{% if t.is_transfer %} class="transfer"{% endif %}>
       <td>{{ t.date|dato }}</td>
       <td>{{ t.description }}
         {%- set ns = numbers_in(t) %}
@@ -32,7 +41,23 @@
           {% else %}<a class="tag tag-empty" href="/kontonumre#k{{ n }}" title="Gi kontoen et navn">{{ n|kontonr }} · gi navn</a>{% endif %}
         {%- endfor %}</td>
       <td>{{ t.account.name }}</td>
-      <td class="muted">{{ t.category.name if t.category else '–' }}</td>
+      <td>
+        {%- if t.is_transfer %}<span class="muted">–</span>
+        {%- else %}
+        <form method="post" action="/transaksjoner/{{ t.id }}/kategori" class="cat-form">
+          <input type="hidden" name="tilbake" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+          <input type="hidden" name="ny_kategori" value="">
+          <input type="hidden" name="omfang" value="alle">
+          <select name="kategori" class="cat-select{% if not t.category %} empty{% endif %}" aria-label="Kategori"
+                  title="{% if t.category_source == 'ai' %}Satt av AI{% elif t.category_source == 'regel' %}Rettet av deg (gjelder mottakeren){% elif t.category_source == 'manual' %}Rettet av deg (bare denne){% else %}Ikke kategorisert{% endif %}">
+            <option value="">– ingen –</option>
+            {% for c in categories %}<option value="{{ c.id }}" {% if t.category_id == c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+            <option value="__ny">+ Ny kategori …</option>
+          </select>
+          {%- if t.category_source in ('regel', 'manual') %}<span class="src" title="Rettet av deg">✎</span>{% endif %}
+        </form>
+        {%- endif %}
+      </td>
       <td class="num {{ 'pos' if t.amount >= 0 else 'neg' }}">{{ t.amount|nok }}</td>
     </tr>
   {% endfor %}
@@ -40,10 +65,28 @@
 </table>
 {% if pages > 1 %}
 <nav class="pager">
-  {% set qs = '&q=' ~ q|urlencode ~ '&fra=' ~ (fra or '') ~ '&til=' ~ (til or '') ~ '&overforinger=' ~ overforinger %}
+  {% set qs = '&q=' ~ q|urlencode ~ '&fra=' ~ (fra or '') ~ '&til=' ~ (til or '') ~ '&overforinger=' ~ overforinger ~ '&kategori=' ~ kategori %}
   {% if side > 1 %}<a href="?side={{ side - 1 }}{{ qs }}">← Forrige</a>{% endif %}
   <span>Side {{ side }} av {{ pages }}</span>
   {% if side < pages %}<a href="?side={{ side + 1 }}{{ qs }}">Neste →</a>{% endif %}
 </nav>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.querySelectorAll(".cat-select").forEach((sel) => {
+    const original = sel.value;
+    sel.addEventListener("change", () => {
+      const form = sel.form;
+      if (sel.value === "__ny") {
+        const name = prompt("Navn på ny kategori:");
+        if (!name || !name.trim()) { sel.value = original; return; }
+        form.ny_kategori.value = name.trim();
+      }
+      form.omfang.value = document.getElementById("omfang-en").checked ? "en" : "alle";
+      form.submit();
+    });
+  });
+</script>
 {% endblock %}

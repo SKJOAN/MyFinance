@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Budsjett – MyFinance{% endblock %}
+{% block content %}
+<h1>Budsjett</h1>
+{% if not b.lines %}
+  <p class="notice">Det trengs minst én hel måned med transaksjoner for å lage et budsjettforslag. <a href="/import">Importer CSV</a>.</p>
+{% else %}
+{% if summary.pending %}
+  <p class="notice">{{ summary.pending }} transaksjoner mangler kategori. <a href="/kategorier">Kategoriser med AI</a> for et bedre forslag.</p>
+{% endif %}
+
+<div class="stat-row">
+  <div class="stat"><span class="muted">Inntekt per måned</span><strong>{{ b.income|kr }} kr</strong><span class="muted small-text">snitt {{ b.months|length }} mnd</span></div>
+  <div class="stat"><span class="muted">Brukt per måned</span><strong>{{ b.spent_avg|kr }} kr</strong><span class="muted small-text">snitt {{ b.months|length }} mnd</span></div>
+  <div class="stat"><span class="muted">Foreslått forbruk</span><strong>{{ b.total_proposal|kr }} kr</strong><span class="muted small-text">per måned</span></div>
+  <div class="stat"><span class="muted">Kan spares</span><strong class="{{ 'pos' if b.surplus >= 0 else 'neg' }}">{{ b.surplus|kr }} kr</strong><span class="muted small-text">per måned med forslaget{% if b.saving_lines %}, i tillegg til {{ b.saving_lines|kr }} kr i fast sparing{% endif %}</span></div>
+</div>
+<p class="muted">Forslaget bygger på {{ b.months|first }} til {{ b.months|last }}. Faste utgifter er satt til snittet per måned over et år, så årlige regninger
+  og dyre vintermåneder for strøm blir fordelt. Variable utgifter er satt 5 % under det dere vanligvis bruker. Juster beløpene og trykk Lagre.</p>
+
+{% if b.has_budget %}
+<h2>{{ b.current }}: brukt mot budsjett</h2>
+<p class="muted">{% if b.current_partial %}Måneden er ikke ferdig (data til siste import). {% endif %}Klikk på en kategori for å se transaksjonene.</p>
+<div class="chart-card">
+  <div class="legend">
+    <span><i class="swatch" style="background:var(--series-1)"></i>Budsjett</span>
+    <span><i class="swatch" style="background:var(--series-2)"></i>Brukt</span>
+  </div>
+  <div class="chart-wrap" style="height: {{ [chart|length * 36 + 60, 200]|max }}px"><canvas id="budgetChart" role="img" aria-label="Budsjett og forbruk per kategori denne måneden. Samme tall finnes i tabellen under."></canvas></div>
+</div>
+{% endif %}
+
+<form method="post" action="/budsjett/forslag" data-confirm="Erstatte budsjettet med forslaget?" style="margin:1rem 0">
+  <button type="submit" class="{{ 'secondary' if b.has_budget else '' }}">{{ 'Bruk forslaget på nytt' if b.has_budget else 'Bruk forslaget som budsjett' }}</button>
+</form>
+
+<form method="post" action="/budsjett">
+<table>
+  <thead><tr><th>Kategori</th><th>Type</th><th class="num">Snitt brukt</th><th class="num">Forslag</th><th class="num">Budsjett</th><th class="num">Brukt {{ b.current }}</th><th></th></tr></thead>
+  <tbody>
+  {% for line in b.lines %}
+    <tr>
+      <td>{% if line.id is not none %}<a href="/transaksjoner?kategori={{ line.id }}&overforinger=skjul">{{ line.name }}</a>{% else %}{{ line.name }}{% endif %}</td>
+      <td class="muted">{{ category_kinds.get(line.kind, '–') }}</td>
+      <td class="num">{{ line.average|kr }}</td>
+      <td class="num" title="{{ line.basis }}">{{ line.proposal|kr }}</td>
+      <td class="num">{% if line.id is not none %}<input name="belop_{{ line.id }}" value="{{ line.budget|round|int if line.budget is not none else '' }}" placeholder="{{ line.proposal }}" inputmode="numeric" size="8" class="num-input" aria-label="Budsjett for {{ line.name }}">{% else %}<span class="muted" title="Kategoriser postene for å budsjettere dem">–</span>{% endif %}</td>
+      {% set limit = line.budget if line.budget is not none else line.proposal %}
+      <td class="num {{ 'neg' if limit and line.spent_now > limit else '' }}">{{ line.spent_now|kr }}</td>
+      <td>{% if limit and line.spent_now > limit and line.kind != 'sparing' %}<span class="tag tag-warn">▲ over</span>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+  <tfoot>
+    <tr><th>Sum</th><th></th><th class="num">{{ b.spent_avg|kr }}</th><th class="num">{{ (b.total_proposal + b.saving_lines)|kr }}</th><th class="num">{{ b.total_budget|kr if b.has_budget else '' }}</th><th class="num">{{ b.total_spent_now|kr }}</th><th></th></tr>
+  </tfoot>
+</table>
+<p><button type="submit">Lagre budsjett</button> <span class="muted small-text">Tomt felt betyr ingen budsjettpost for kategorien.</span></p>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if b.has_budget and chart %}
+<script src="{{ url_for('static', path='chart.umd.min.js') }}"></script>
+<script id="budget-data" type="application/json">{{ {'rows': chart, 'month': b.current}|tojson }}</script>
+<script src="{{ url_for('static', path='analysis-charts.js') }}"></script>
+{% endif %}
+{% endblock %}

@@ -15,6 +15,9 @@
   {% for c in identified or [] %}
     <li>Kjent igjen: {{ c }}</li>
   {% endfor %}
+  {% if ai_started %}
+    <li>AI-en kategoriserer nye mottakere i bakgrunnen. <a href="/kategorier">Følg med under Kategorier</a>.</li>
+  {% endif %}
   {% for name, msg in errors %}
     <li class="error">{{ name }}: {{ msg }}</li>
   {% endfor %}
