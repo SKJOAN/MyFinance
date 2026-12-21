@@ -7,6 +7,9 @@
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if result %}
   <p class="ok">Ferdig: {{ result.inserted }} nye transaksjoner lagt til, {{ result.skipped }} fantes fra før (av {{ result.total }} i filen).</p>
+  {% if unnamed %}
+  <p class="notice">Filen inneholder {{ unnamed }} {{ 'kontonummer' if unnamed == 1 else 'kontonumre' }} uten navn. <a href="/kontonumre">Gi dem navn</a>, så blir transaksjonslisten lettere å lese.</p>
+  {% endif %}
 {% endif %}
 
 <form method="post" action="/import" enctype="multipart/form-data" class="card">

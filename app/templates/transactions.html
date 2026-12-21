@@ -16,7 +16,11 @@
   {% for t in rows %}
     <tr>
       <td>{{ t.date|dato }}</td>
-      <td>{{ t.description }}{% if t.to_account %} <span class="muted">→ {{ t.to_account }}</span>{% endif %}{% if not t.interest_date %} <span class="muted">(ikke bokført)</span>{% endif %}</td>
+      <td>{{ t.description }}
+        {%- for n in numbers_in(t) %}
+          {% if aliases.get(n) %}<span class="tag" title="{{ n|kontonr }}">{{ aliases[n] }}</span>
+          {% else %}<a class="tag tag-empty" href="/kontonumre#k{{ n }}" title="Gi kontoen et navn">{{ n|kontonr }} · gi navn</a>{% endif %}
+        {%- endfor %}</td>
       <td>{{ t.account.name }}</td>
       <td class="muted">{{ t.category.name if t.category else '–' }}</td>
       <td class="num {{ 'pos' if t.amount >= 0 else 'neg' }}">{{ t.amount|nok }}</td>

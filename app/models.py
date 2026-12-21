@@ -39,6 +39,15 @@ class AppSetting(Base):
     value: Mapped[str | None] = mapped_column(Text)
 
 
+class AccountAlias(Base):
+    """Navn brukeren har gitt et kontonummer (f.eks. "Sparekonto barn")."""
+
+    __tablename__ = "account_aliases"
+
+    account_number: Mapped[str] = mapped_column(String(11), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+
+
 class Category(Base):
     __tablename__ = "categories"
 

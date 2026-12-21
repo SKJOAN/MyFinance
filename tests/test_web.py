@@ -53,3 +53,18 @@ def test_dashboard_chart_data(session, sample_csv):
     r = client.get("/")
     assert 'id="monthChart"' in r.text
     assert '"month": "2026-11"' in r.text
+
+
+def test_name_account_numbers(session):
+    client = make_client(session)
+    csv = b"Dato;Omtale;Rentedato;Inn;Ut;Til konto;Fra konto\n02.01.2026;Til:12345678901;;;-100;;\n03.01.2026;Butikk;;;-5;;\n"
+    r = client.post("/import", data={"account": "Brukskonto"}, files={"file": ("x.csv", csv, "text/csv")})
+    assert "1 kontonummer uten navn" in r.text
+    r = client.get("/kontonumre")
+    assert "1234.56.78901" in r.text
+    r = client.post("/kontonumre", data={"navn_12345678901": "Sparekonto"})
+    assert "Navnene er lagret" in r.text
+    r = client.get("/transaksjoner")
+    assert ">Sparekonto</span>" in r.text
+    r = client.get("/transaksjoner?q=spare")
+    assert "1 transaksjoner" in r.text
