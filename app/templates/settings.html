@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Innstillinger – MyFinance{% endblock %}
+{% block content %}
+<h1>Innstillinger</h1>
+
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if saved and not test_error %}<p class="ok">Innstillingene er lagret.</p>{% endif %}
+{% if test_ok %}<p class="ok">Testen virket. Svar fra modellen: «{{ test_ok }}»</p>{% endif %}
+{% if test_error %}<p class="error">Testen feilet: {{ test_error }}</p>{% endif %}
+
+<form method="post" action="/innstillinger" class="settings" id="ai-form">
+  <fieldset>
+    <legend>AI-leverandør</legend>
+    <div class="providers">
+      {% for key, p in providers.items() %}
+      <label class="provider">
+        <input type="radio" name="provider" value="{{ key }}" {% if key == selected %}checked{% endif %}
+               onchange="document.getElementById('handling').value='hent'; this.form.submit()">
+        {{ p.label }}
+      </label>
+      {% endfor %}
+    </div>
+    {% if providers[selected].is_cloud %}
+      <p class="warn">Med en nettbasert modell sendes transaksjonstekster og beløp til {{ providers[selected].label }} når AI-en brukes. Velg Ollama hvis alt skal bli på din egen server.</p>
+    {% endif %}
+
+    <label>Modell
+      <input name="model" list="model-list" value="{{ config.model if selected == config.provider else '' }}"
+             placeholder="{{ 'Velg fra listen eller skriv inn navnet' if models else 'Skriv inn modellnavn' }}">
+      <datalist id="model-list">{% for m in models %}<option value="{{ m }}">{% endfor %}</datalist>
+    </label>
+    {% if models %}
+      <p class="muted">{{ models|length }} modeller tilgjengelig hos {{ providers[selected].label }}.</p>
+    {% elif models_error %}
+      <p class="warn">Kunne ikke hente modeller: {{ models_error }}</p>
+    {% endif %}
+  </fieldset>
+
+  <fieldset>
+    <legend>Tilkobling</legend>
+    {% if selected == 'ollama' %}
+    <label>Ollama-adresse
+      <input name="ollama_url" value="{{ config.ollama_url }}" placeholder="http://host.docker.internal:11434">
+    </label>
+    {% else %}
+      <input type="hidden" name="ollama_url" value="{{ config.ollama_url }}">
+    {% endif %}
+    {% for key, name in [('anthropic', 'Claude (Anthropic)'), ('openai', 'ChatGPT (OpenAI)'), ('gemini', 'Gemini (Google)')] %}
+      {% if key == selected or masked[key] %}
+      <label>API-nøkkel for {{ name }}
+        <input type="password" name="{{ key }}_api_key" autocomplete="off"
+               placeholder="{{ 'Lagret (' ~ masked[key] ~ '). La stå tom for å beholde.' if masked[key] else 'Lim inn nøkkelen' }}">
+      </label>
+      {% if masked[key] %}
+        <label class="check"><input type="checkbox" name="slett_nokler" value="{{ key }}"> Slett lagret nøkkel for {{ name }}</label>
+      {% endif %}
+      {% endif %}
+    {% endfor %}
+    <p class="muted">API-nøkler lagres i appens database på serveren din.</p>
+  </fieldset>
+
+  <input type="hidden" name="handling" id="handling" value="lagre">
+  <div class="row">
+    <button type="submit" onclick="document.getElementById('handling').value='lagre'">Lagre</button>
+    <button type="submit" class="secondary" onclick="document.getElementById('handling').value='test'">Lagre og test</button>
+    <button type="submit" class="secondary" onclick="document.getElementById('handling').value='hent'">Hent modeller</button>
+  </div>
+</form>
+{% endblock %}

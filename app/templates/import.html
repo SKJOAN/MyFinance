@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Importer CSV – MyFinance{% endblock %}
+{% block content %}
+<h1>Importer transaksjoner</h1>
+<p>Last opp CSV-eksport fra Sparebank 1 (kontooversikt). Transaksjoner som allerede finnes blir hoppet over, så du kan trygt laste opp overlappende perioder.</p>
+
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if result %}
+  <p class="ok">Ferdig: {{ result.inserted }} nye transaksjoner lagt til, {{ result.skipped }} fantes fra før (av {{ result.total }} i filen).</p>
+{% endif %}
+
+<form method="post" action="/import" enctype="multipart/form-data" class="card">
+  <label>Konto
+    <input name="account" list="accounts" value="{{ default_account }}" required>
+    <datalist id="accounts">{% for a in accounts %}<option value="{{ a }}">{% endfor %}</datalist>
+  </label>
+  <label>CSV-fil
+    <input type="file" name="file" accept=".csv,text/csv" required>
+  </label>
+  <button type="submit">Importer</button>
+</form>
+
+{% if batches %}
+<h2>Tidligere importer</h2>
+<table>
+  <thead><tr><th>Tidspunkt</th><th>Fil</th><th>Konto</th><th class="num">Nye</th><th class="num">Hoppet over</th></tr></thead>
+  <tbody>
+  {% for b in batches %}
+    <tr>
+      <td>{{ b.imported_at.strftime('%d.%m.%Y %H:%M') if b.imported_at }}</td>
+      <td>{{ b.filename }}</td>
+      <td>{{ b.account.name }}</td>
+      <td class="num">{{ b.rows_inserted }}</td>
+      <td class="num">{{ b.rows_skipped }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

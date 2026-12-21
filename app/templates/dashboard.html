@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Oversikt</h1>
+{% if count == 0 %}
+  <p class="notice">Ingen transaksjoner ennå. <a href="/import">Importer en CSV-fil fra nettbanken</a> for å komme i gang.</p>
+{% else %}
+  <p>{{ count }} transaksjoner fra {{ first|dato }} til {{ last|dato }}.</p>
+  <h2>Inn og ut per måned</h2>
+  <p class="muted">Hold musen over en måned for detaljer. Klikk for å se transaksjonene.</p>
+  <div class="chart-card">
+    <div class="legend">
+      <span><i class="swatch" style="background:var(--series-1)"></i>Inn</span>
+      <span><i class="swatch" style="background:var(--series-2)"></i>Ut</span>
+    </div>
+    <div class="chart-wrap"><canvas id="monthChart" aria-label="Inn og ut per måned. Samme tall finnes i tabellen under." role="img"></canvas></div>
+  </div>
+  <details class="table-view">
+    <summary>Vis som tabell</summary>
+  <table>
+    <thead><tr><th>Måned</th><th class="num">Inn</th><th class="num">Ut</th><th class="num">Netto</th><th class="num">Antall</th></tr></thead>
+    <tbody>
+    {% for m in months %}
+      <tr>
+        <td>{{ m.month }}</td>
+        <td class="num pos">{{ m.inn|nok }}</td>
+        <td class="num neg">{{ m.ut|nok }}</td>
+        <td class="num {{ 'pos' if (m.inn + m.ut) >= 0 else 'neg' }}">{{ (m.inn + m.ut)|nok }}</td>
+        <td class="num">{{ m.antall }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </details>
+{% endif %}
+
+<h2>AI</h2>
+{% if ai.model %}
+  <p>Bruker <strong>{{ ai_label }}</strong> med modellen <code>{{ ai.model }}</code>. <a href="/innstillinger">Endre</a></p>
+{% else %}
+  <p class="warn">Ingen AI-modell valgt ennå. <a href="/innstillinger">Velg leverandør og modell</a>.</p>
+{% endif %}
+<p class="muted">AI-kategorisering og budsjettforslag kommer i neste steg.</p>
+{% endblock %}
+
+{% block scripts %}
+{% if chart %}
+<script src="{{ url_for('static', path='chart.umd.min.js') }}"></script>
+<script id="chart-data" type="application/json">{{ chart|tojson }}</script>
+<script src="{{ url_for('static', path='charts.js') }}"></script>
+{% endif %}
+{% endblock %}
