@@ -28,7 +28,7 @@
     <thead><tr><th>Fil</th><th>Konto</th></tr></thead>
     <tbody></tbody>
   </table>
-  <p class="muted">«Automatisk» legger fila på kontoen den overlapper med fra før. Velg «Ny konto» for en konto du ikke har importert før.</p>
+  <p class="muted">«Automatisk» legger fila på kontoen den overlapper med fra før, ellers på en ny konto. Du kan alltid flytte en import til en annen konto etterpå i lista under.</p>
   <button type="submit">Importer</button>
 </form>
 <script id="account-options" type="application/json">{{ account_list|map(attribute='id')|list|tojson }}</script>
@@ -68,18 +68,32 @@
 {% if batches %}
 <h2>Tidligere importer</h2>
 <table>
-  <thead><tr><th>Tidspunkt</th><th>Fil</th><th>Konto</th><th class="num">Nye</th><th class="num">Hoppet over</th></tr></thead>
+  <thead><tr><th>Tidspunkt</th><th>Fil</th><th class="num">Nye</th><th class="num">Hoppet over</th><th>Konto</th><th></th></tr></thead>
   <tbody>
   {% for b in batches %}
     <tr>
       <td>{{ b.imported_at.strftime('%d.%m.%Y %H:%M') if b.imported_at }}</td>
       <td>{{ b.filename }}</td>
-      <td>{{ b.account.name }}</td>
       <td class="num">{{ b.rows_inserted }}</td>
       <td class="num">{{ b.rows_skipped }}</td>
+      <td>
+        <form method="post" action="/import/{{ b.id }}/flytt" class="inline">
+          <select name="konto" onchange="this.form.submit()" aria-label="Flytt importen til konto">
+            {% for a in account_list %}<option value="{{ a.id }}" {% if a.id == b.account_id %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
+            <option value="ny">Ny konto</option>
+          </select>
+        </form>
+      </td>
+      <td>
+        <form method="post" action="/import/{{ b.id }}/slett" class="inline"
+              data-confirm="Slette importen «{{ b.filename }}» og de {{ b.rows_inserted }} transaksjonene den la inn?">
+          <button type="submit" class="danger small">Slett</button>
+        </form>
+      </td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
+<p class="muted">Velg en annen konto i lista for å flytte alle transaksjonene fra en import dit.</p>
 {% endif %}
 {% endblock %}

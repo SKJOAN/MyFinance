@@ -14,11 +14,23 @@
       <a href="/transaksjoner">Transaksjoner</a>
       <a href="/import">Importer CSV</a>
       <a href="/kontonumre">Kontoer</a>
+      <a href="/data">Data</a>
       <a href="/innstillinger">Innstillinger</a>
     </nav>
   </header>
-  <main>{% block content %}{% endblock %}</main>
+  <main>
+    {% if request.query_params.get('melding') %}<p class="ok">{{ request.query_params.get('melding') }}</p>{% endif %}
+    {% if request.query_params.get('feil') %}<p class="error">{{ request.query_params.get('feil') }}</p>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
   <footer>MyFinance · versjon <code>{{ app_version }}</code>{% if app_branch %} ({{ app_branch }}){% endif %}</footer>
+  <script>
+    // Bekreftelse før sletting og andre handlinger som ikke kan angres
+    document.addEventListener("submit", (e) => {
+      const msg = e.target.dataset.confirm;
+      if (msg && !confirm(msg)) e.preventDefault();
+    });
+  </script>
   {% block scripts %}{% endblock %}
 </body>
 </html>
