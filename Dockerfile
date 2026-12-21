@@ -8,6 +8,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 
+# Settes av GitHub Actions, vises nederst på siden
+ARG GIT_SHA=lokal
+ARG GIT_BRANCH=
+ENV APP_VERSION=${GIT_SHA} APP_BRANCH=${GIT_BRANCH}
+
 RUN useradd --create-home --uid 1000 myfinance
 USER myfinance
 

@@ -44,6 +44,8 @@ def nok(value) -> str:
 
 
 templates.env.filters["nok"] = nok
+templates.env.globals["app_version"] = settings.version
+templates.env.globals["app_branch"] = settings.branch
 templates.env.filters["kontonr"] = accounts.format_number
 templates.env.globals["numbers_in"] = accounts.numbers_in
 templates.env.filters["dato"] = lambda d: d.strftime("%d.%m.%Y") if d else ""
@@ -179,7 +181,7 @@ def transactions(
 @app.get("/api/health")
 def health(session: Session = Depends(get_session)):
     session.execute(text("SELECT 1"))
-    return {"status": "ok"}
+    return {"status": "ok", "version": settings.version, "branch": settings.branch}
 
 
 # ---------- Kontonumre ----------

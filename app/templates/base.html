@@ -18,6 +18,7 @@
     </nav>
   </header>
   <main>{% block content %}{% endblock %}</main>
+  <footer>MyFinance · versjon <code>{{ app_version }}</code>{% if app_branch %} ({{ app_branch }}){% endif %}</footer>
   {% block scripts %}{% endblock %}
 </body>
 </html>
