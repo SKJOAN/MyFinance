@@ -7,7 +7,7 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-8000}:8000"
+      - "${APP_PORT:-3002}:8000"
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-myfinance}:${POSTGRES_PASSWORD:?Sett POSTGRES_PASSWORD i .env}@db:5432/${POSTGRES_DB:-myfinance}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
