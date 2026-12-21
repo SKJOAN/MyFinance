@@ -27,7 +27,22 @@ def get_session():
         session.close()
 
 
+# Kolonner lagt til etter at tabellen først ble laget. create_all lager bare nye
+# tabeller, så disse legges til her hvis de mangler (enkel migrering).
+ADDED_COLUMNS = [
+    ("accounts", "account_number", "VARCHAR(11)"),
+]
+
+
 def init_db(bind=None) -> None:
+    from sqlalchemy import inspect, text
+
     from . import models  # noqa: F401  (registrerer tabellene)
 
-    Base.metadata.create_all(bind=bind or engine)
+    bind = bind or engine
+    Base.metadata.create_all(bind=bind)
+    inspector = inspect(bind)
+    with bind.begin() as conn:
+        for table, column, ddl in ADDED_COLUMNS:
+            if column not in {c["name"] for c in inspector.get_columns(table)}:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))

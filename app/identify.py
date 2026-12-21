@@ -1,0 +1,184 @@
+"""Finner hvilket kontonummer en import eller konto tilhører.
+
+Sparebank 1-eksporten inneholder ikke kontonummeret den er hentet fra. Men en
+overføring mellom egne kontoer står i begge filene: som «Til:<nr>» med minus i
+fila den går fra, og som et like stort pluss samme dag i fila den går til.
+Når en fil har mange slike innbetalinger som matcher «Til:<nr>» i andre filer,
+er den fila konto <nr>.
+"""
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .accounts import format_number, load_aliases, normalize, numbers_in
+from .config import settings
+from .models import Account, ImportBatch, Transaction
+
+MIN_VOTES = 2
+DATE_SLACK = 1  # dager forskjell som godtas mellom fra- og til-føring
+
+
+@dataclass
+class Guess:
+    number: str | None
+    votes: int
+    runner_up: int
+
+    @property
+    def confident(self) -> bool:
+        return bool(self.number) and self.votes >= MIN_VOTES and self.votes >= 2 * self.runner_up
+
+
+def _votes(session: Session, key) -> dict[int, Counter]:
+    """Stemmer per gruppe (konto eller import) på hvilket kontonummer den er."""
+    txs = list(session.scalars(select(Transaction)))
+    by_amount_date: dict[tuple, list[Transaction]] = defaultdict(list)
+    for tx in txs:
+        by_amount_date[(tx.amount, tx.date)].append(tx)
+
+    votes: dict[int, Counter] = defaultdict(Counter)
+    for tx in txs:
+        numbers = numbers_in(tx)
+        if not numbers:
+            continue
+        own_group = key(tx)
+        matched_groups = set()
+        for delta in range(-DATE_SLACK, DATE_SLACK + 1):
+            for other in by_amount_date.get((-tx.amount, tx.date + timedelta(days=delta)), []):
+                group = key(other)
+                if group != own_group and group is not None:
+                    matched_groups.add(group)
+        for group in matched_groups:
+            for n in numbers:
+                votes[group][n] += 1
+    return votes
+
+
+def _guess(counter: Counter, exclude: set[str] = frozenset()) -> Guess:
+    ranked = [(n, c) for n, c in counter.most_common() if n not in exclude]
+    if not ranked:
+        return Guess(None, 0, 0)
+    return Guess(ranked[0][0], ranked[0][1], ranked[1][1] if len(ranked) > 1 else 0)
+
+
+def guess_for_batches(session: Session) -> dict[int, Guess]:
+    votes = _votes(session, lambda tx: tx.import_batch_id)
+    return {batch_id: _guess(c) for batch_id, c in votes.items()}
+
+
+def guess_for_accounts(session: Session) -> dict[int, Guess]:
+    taken = {a.account_number: a.id for a in session.scalars(select(Account)) if a.account_number}
+    votes = _votes(session, lambda tx: tx.account_id)
+    result = {}
+    for account_id, counter in votes.items():
+        exclude = {n for n, owner in taken.items() if owner != account_id}
+        result[account_id] = _guess(counter, exclude)
+    return result
+
+
+def top_numbers(session: Session, batch_id: int, limit: int = 3) -> list[tuple[str, int]]:
+    """Kontonumrene som går igjen mest i en import."""
+    counter: Counter = Counter()
+    for tx in session.scalars(select(Transaction).where(Transaction.import_batch_id == batch_id)):
+        counter.update(numbers_in(tx))
+    return counter.most_common(limit)
+
+
+def _is_auto_name(name: str) -> bool:
+    return name == settings.default_account or bool(re.fullmatch(r"Konto \d+", name))
+
+
+def display_name(session: Session, number: str) -> str:
+    return load_aliases(session).get(number) or format_number(number)
+
+
+def _unique_name(session: Session, wanted: str, account_id: int | None = None) -> str:
+    names = {a.name for a in session.scalars(select(Account)) if a.id != account_id}
+    name, n = wanted, 2
+    while name in names:
+        name, n = f"{wanted} ({n})", n + 1
+    return name
+
+
+def set_account_number(session: Session, account: Account, number: str | None) -> None:
+    """Setter kontonummer og gir kontoen et lesbart navn hvis den har et automatisk navn."""
+    account.account_number = number
+    if number and _is_auto_name(account.name):
+        account.name = _unique_name(session, display_name(session, number), account.id)
+
+
+def account_for_number(session: Session, number: str) -> Account:
+    account = session.scalar(select(Account).where(Account.account_number == number))
+    if account is None:
+        account = Account(name=_unique_name(session, display_name(session, number)), account_number=number)
+        session.add(account)
+        session.flush()
+    return account
+
+
+def assign_account_numbers(session: Session) -> list[str]:
+    """Gir kontoer uten kontonummer et nummer når det er tydelig nok. Returnerer endringer."""
+    changes = []
+    for account_id, guess in guess_for_accounts(session).items():
+        account = session.get(Account, account_id)
+        if account is None or account.account_number or not guess.confident:
+            continue
+        set_account_number(session, account, guess.number)
+        changes.append(f"{account.name} er konto {format_number(guess.number)}")
+    session.commit()
+    return changes
+
+
+def distribute_batches(session: Session) -> list[str]:
+    """Flytter hver import til kontoen for kontonummeret den er gjenkjent som."""
+    from .datamgmt import move_batch
+
+    changes = []
+    guesses = guess_for_batches(session)
+    # Største import først: kontoen den ligger på beholder navnet sitt og får nummeret
+    batches = sorted(
+        (b for b in session.scalars(select(ImportBatch)) if b.id in guesses and guesses[b.id].confident),
+        key=lambda b: -b.rows_inserted,
+    )
+    for batch in batches:
+        guess = guesses[batch.id]
+        current = session.get(Account, batch.account_id)
+        if current.account_number == guess.number:
+            continue
+        owner = session.scalar(select(Account).where(Account.account_number == guess.number))
+        if current.account_number is None and owner is None:
+            set_account_number(session, current, guess.number)
+            session.commit()
+            changes.append(f"{current.name} er konto {format_number(guess.number)}")
+            continue
+        batch_id = batch.id
+        target = account_for_number(session, guess.number)
+        session.commit()
+        account, moved, removed = move_batch(session, batch_id, str(target.id))
+        changes.append(f"{batch.filename} → {account.name} ({moved} transaksjoner)")
+    changes += assign_account_numbers(session)
+    return changes
+
+
+def own_numbers(session: Session) -> dict[str, str]:
+    """Kontonummer -> kontonavn for egne kontoer."""
+    return {a.account_number: a.name for a in session.scalars(select(Account)) if a.account_number}
+
+
+def validate_number(session: Session, account_id: int, raw: str) -> tuple[str | None, str | None]:
+    """Returnerer (nummer, feilmelding) for et kontonummer brukeren har skrevet inn."""
+    if not raw.strip():
+        return None, None
+    number = normalize(raw)
+    if not number:
+        return None, f"«{raw}» er ikke et gyldig kontonummer (11 siffer)."
+    other = session.scalar(select(Account).where(Account.account_number == number, Account.id != account_id))
+    if other:
+        return None, f"Kontonummer {format_number(number)} er allerede satt på {other.name}."
+    return number, None

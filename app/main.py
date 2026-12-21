@@ -13,7 +13,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from sqlalchemy import String, case, func, or_, select, text
 from sqlalchemy.orm import Session
 
-from . import accounts, datamgmt
+from . import accounts, datamgmt, identify
 from .ai import PROVIDERS, AIError, build_provider, load_ai_config, save_ai_config
 from .config import settings
 from .db import get_session, init_db
@@ -114,6 +114,8 @@ async def import_upload(request: Request, session: Session = Depends(get_session
             session.rollback()
             errors.append((name, str(exc)))
     ctx = {"results": results, "errors": errors}
+    if results:
+        ctx["identified"] = identify.assign_account_numbers(session)
     if not files:
         ctx["error"] = "Ingen fil valgt."
     ctx.update(_import_context(session))
@@ -124,7 +126,21 @@ async def import_upload(request: Request, session: Session = Depends(get_session
 def _import_context(session: Session) -> dict:
     batches = session.scalars(select(ImportBatch).order_by(ImportBatch.id.desc()).limit(20)).all()
     account_list = session.scalars(select(Account).order_by(Account.id)).all()
-    return {"batches": batches, "account_list": account_list}
+    return {
+        "batches": batches,
+        "account_list": account_list,
+        "guesses": identify.guess_for_batches(session),
+        "tops": {b.id: identify.top_numbers(session, b.id) for b in batches},
+        "own": identify.own_numbers(session),
+    }
+
+
+@app.post("/import/fordel")
+def import_distribute(session: Session = Depends(get_session)):
+    changes = identify.distribute_batches(session)
+    if not changes:
+        return _back("/import", "Fant ingen importer som kunne knyttes sikkert til et kontonummer.", error=True)
+    return _back("/import", "Kontoer funnet: " + "; ".join(changes))
 
 
 @app.get("/transaksjoner", response_class=HTMLResponse)
@@ -167,6 +183,7 @@ def transactions(
         {
             "rows": rows,
             "aliases": accounts.load_aliases(session),
+            "own": identify.own_numbers(session),
             "q": q,
             "fra": fra,
             "til": til,
@@ -284,6 +301,8 @@ def _accounts_context(session: Session, **extra) -> dict:
     return {
         "usage": accounts.account_usage(session),
         "own_accounts": session.scalars(select(Account).order_by(Account.id)).all(),
+        "account_guesses": identify.guess_for_accounts(session),
+        "own": identify.own_numbers(session),
         **extra,
     }
 
@@ -294,6 +313,17 @@ async def account_numbers_save(request: Request, session: Session = Depends(get_
     names = {k.removeprefix("navn_"): str(v) for k, v in form.items() if k.startswith("navn_")}
     own = {int(k.removeprefix("konto_")): str(v) for k, v in form.items() if k.startswith("konto_")}
     error = accounts.rename_accounts(session, own)
+    if not error:
+        for k, v in form.items():
+            if not k.startswith("nummer_"):
+                continue
+            account = session.get(Account, int(k.removeprefix("nummer_")))
+            if account is None:
+                continue
+            number, error = identify.validate_number(session, account.id, str(v))
+            if error:
+                break
+            account.account_number = number
     if error:
         session.rollback()
         return templates.TemplateResponse(request, "accounts.html", _accounts_context(session, error=error), status_code=400)
