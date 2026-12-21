@@ -14,8 +14,12 @@ månedsgraf, AI-innstillinger). AI-kategorisering (steg 2) og budsjett/sparanaly
 git clone https://github.com/SKJOAN/MyFinance.git
 cd MyFinance
 cp .env.example .env        # sett minst POSTGRES_PASSWORD
-docker compose up -d --build
+docker compose up -d
 ```
+
+Dette henter ferdig image fra GitHub (krever `docker login ghcr.io`, se under). Vil du
+bygge fra kildekoden i stedet:
+`docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 
 Åpne `http://<server>:3002`.
 

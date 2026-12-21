@@ -1,0 +1,7 @@
+# Bygg appen fra kildekoden i stedet for å hente ferdig image fra GitHub:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  app:
+    image: myfinance-local
+    build: .
+    pull_policy: build

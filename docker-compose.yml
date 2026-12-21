@@ -2,9 +2,11 @@ services:
   app:
     # Ferdigbygd image fra GitHub (se .github/workflows/ci.yml).
     # IMAGE_TAG=latest følger main, IMAGE_TAG=dev følger develop.
-    # Finnes ikke imaget, bygges det lokalt fra kildekoden.
+    # pull_policy: always gjør at "up -d" alltid henter nyeste image, og feiler
+    # tydelig hvis innloggingen mot ghcr.io mangler, i stedet for å bruke et gammelt.
+    # Bygge fra kildekoden: se docker-compose.build.yml.
     image: ${IMAGE:-ghcr.io/skjoan/myfinance}:${IMAGE_TAG:-latest}
-    build: .
+    pull_policy: always
     restart: unless-stopped
     ports:
       - "${APP_PORT:-3002}:8000"
@@ -43,25 +45,27 @@ services:
     image: docker:cli
     profiles: [autoupdate]
     restart: unless-stopped
-    working_dir: ${PWD}
+    working_dir: /project
     environment:
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-myfinance}
       ENV_FILE: ${ENV_FILE:-.env}
       INTERVAL: ${UPDATE_INTERVAL:-60}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ${PWD}:${PWD}:ro
+      - .:/project:ro
       # Innlogging mot ghcr.io (kreves når repoet er privat)
       - ${DOCKER_CONFIG_FILE:-~/.docker/config.json}:/root/.docker/config.json:ro
     command:
       - sh
       - -c
       - |
+        echo "Updater startet: sjekker $$COMPOSE_PROJECT_NAME hvert $$INTERVAL. sekund"
         while true; do
           if docker compose --env-file "$$ENV_FILE" pull -q app; then
-            docker compose --env-file "$$ENV_FILE" up -d --no-build app
+            docker compose --env-file "$$ENV_FILE" up -d --pull never --no-deps app
+          else
+            echo "$$(date '+%F %T') Klarte ikke å hente image. Er docker login ghcr.io gjort?"
           fi
-          docker image prune -f --filter "label=org.opencontainers.image.source" >/dev/null
           sleep "$$INTERVAL"
         done
 
