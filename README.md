@@ -83,6 +83,13 @@ utenom den anonymiserte testfilen i `tests/fixtures/`.
 - **Budsjett** foreslår et månedsbudsjett per kategori, og viser forbruket denne måneden
   mot budsjettet.
 
+- **Kvalitetssikring:** AI-en kontrollerer kategoriene den har satt på nytt, med hele
+  kategorilisten for øye. Feil rettes, usikre mottakere flagges (se «Usikker» under
+  Kategorier), og overlappende kategorier slås sammen. Det du har rettet selv, røres aldri.
+- **Kveldsjobb:** Hver kveld (standard kl. 23:00 norsk tid, endres under Innstillinger)
+  kategoriserer appen nye mottakere, kvalitetssikrer og lager ny AI-vurdering. Hvert steg
+  kjøres bare når det er noe nytt, så alt er ferdig om morgenen.
+
 Overføringer mellom egne kontoer er alltid holdt utenfor. Alle grafer viser detaljer ved
 hover, og et klikk åpner transaksjonene bak tallet.
 
@@ -164,6 +171,9 @@ app/
   models.py        databasetabeller
   categorize.py    AI-kategorisering, mottakerregler og retting
   analysis.py      forbruk, faste trekk, budsjettforslag og sparetips
+  quality.py       kvalitetssikring av AI-kategoriene
+  ai_analysis.py   AI-vurdering av økonomien
+  nightly.py       kveldsjobben (planlegger i appen, norsk tid)
   jobs.py          bakgrunnsjobber for AI
   ai/              AI-leverandører (Ollama, Claude, Gemini, ChatGPT) og innstillinger
   templates/       HTML-sider

@@ -34,6 +34,9 @@ ADDED_COLUMNS = [
     ("transactions", "is_transfer", "BOOLEAN NOT NULL DEFAULT FALSE"),
     ("accounts", "kind", "VARCHAR(20) NOT NULL DEFAULT 'bank'"),
     ("categories", "kind", "VARCHAR(20) NOT NULL DEFAULT 'variabel'"),
+    ("category_rules", "checked", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("category_rules", "uncertain", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("category_rules", "note", "VARCHAR(300)"),
 ]
 
 

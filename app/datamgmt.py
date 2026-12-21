@@ -239,7 +239,8 @@ def restore_backup(session: Session, raw: bytes) -> dict[str, int]:
     for row in data.get("category_rules", []):
         if row.get("category_id") in category_ids:
             session.add(CategoryRule(merchant=row["merchant"], category_id=category_ids[row["category_id"]],
-                                     source=row.get("source") or "ai"))
+                                     source=row.get("source") or "ai", checked=bool(row.get("checked")),
+                                     uncertain=bool(row.get("uncertain")), note=row.get("note")))
     for row in data.get("budgets", []):
         if row.get("category_id") in category_ids:
             session.add(Budget(category_id=category_ids[row["category_id"]], amount=Decimal(row["amount"])))

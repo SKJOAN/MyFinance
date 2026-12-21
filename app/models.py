@@ -103,6 +103,11 @@ class CategoryRule(Base):
     merchant: Mapped[str] = mapped_column(String(200), primary_key=True)
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"))
     source: Mapped[str] = mapped_column(String(20), default="ai")
+    # Kvalitetssikring: AI-en har kontrollert regelen på nytt, og eventuelt flagget den
+    # som usikker med en kommentar (note) som brukeren kan se på Kategorier-siden.
+    checked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    uncertain: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    note: Mapped[str | None] = mapped_column(String(300))
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
     category: Mapped[Category] = relationship()
