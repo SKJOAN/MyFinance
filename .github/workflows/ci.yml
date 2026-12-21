@@ -53,6 +53,9 @@ jobs:
         with:
           context: .
           push: true
+          # Uten attestasjoner: enklere image-indeks, unngår containerd-feil ved pull
+          provenance: false
+          sbom: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
