@@ -111,3 +111,26 @@ def test_transfer_to_unknown_external_account_is_expense(session):
     c.post("/import", files=[("files", ("a.csv", A, "text/csv"))])
     # Bare én konto importert: ingen motpost, så ingenting regnes som overføring
     assert not session.scalars(select(Transaction).where(Transaction.is_transfer.is_(True))).all()
+
+
+def test_rule_marks_household_transfers_and_counterpart(session):
+    c = client(session)
+    bill = (H + "01.02.2026;Pia Hansen;;20000;;;\n02.02.2026;Strøm AS;;;-1500;;\n03.02.2026;Til:44444444444;;;-5000;;\n").encode()
+    pia = (H + "01.02.2026;Overføring regning;;;-20000;;\n15.01.2026;Lønn Firma AS;;40000;;;\n").encode()
+    c.post("/import", files=[("files", ("bill.csv", bill, "text/csv")), ("files", ("pia.csv", pia, "text/csv"))])
+    r = c.get("/")
+    assert "Pia Hansen" in r.text and "Er overføring" in r.text
+    r = c.post("/overforingsregler", data={"kind": "tekst", "value": "pia hansen"})
+    assert "regnes nå som overføring" in r.text
+    marked = {t.description for t in session.scalars(select(Transaction).where(Transaction.is_transfer.is_(True)))}
+    # Begge sider av overføringen er merket
+    assert marked == {"Pia Hansen", "Overføring regning"}
+    # Sparekonto som ikke er importert
+    c.post("/overforingsregler", data={"kind": "konto", "value": "4444.44.44444", "tilbake": "/kontonumre"})
+    marked = {t.description for t in session.scalars(select(Transaction).where(Transaction.is_transfer.is_(True)))}
+    assert "Til:44444444444" in marked
+    r = c.get("/kontonumre")
+    assert "Omtale «pia hansen»" in r.text and "4444.44.44444" in r.text
+    # Backup tar med reglene
+    backup = c.get("/data/backup.json").json()
+    assert len(backup["transfer_rules"]) == 2

@@ -36,7 +36,7 @@
   <p class="notice">Fant ingen kontonumre ennå. <a href="/import">Importer transaksjoner</a> først.</p>
 {% else %}
   <table>
-    <thead><tr><th>Kontonummer</th><th>Navn</th><th class="num">Transaksjoner</th><th class="num">Sum</th><th>Sist brukt</th></tr></thead>
+    <thead><tr><th>Kontonummer</th><th>Navn</th><th class="num">Transaksjoner</th><th class="num">Sum</th><th>Sist brukt</th><th></th></tr></thead>
     <tbody>
     {% for u in usage %}
       <tr id="k{{ u.number }}">
@@ -46,6 +46,9 @@
         <td class="num">{% if u.count %}<a href="/transaksjoner?q={{ u.number }}">{{ u.count }}</a>{% else %}0{% endif %}</td>
         <td class="num {{ 'pos' if u.total >= 0 else 'neg' }}">{{ u.total|nok }}</td>
         <td>{{ u.last_date|dato }}</td>
+        <td class="num">{% if not own.get(u.number) and u.number not in rule_numbers %}
+          <button type="submit" class="secondary small" form="regel-{{ u.number }}" title="Kontoen er din, men ikke importert (f.eks. sparekonto)">Egen konto</button>
+        {% elif u.number in rule_numbers %}<span class="tag tag-own">egen konto</span>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
@@ -54,6 +57,30 @@
 {% endif %}
   {% if own_accounts or usage %}<p><button type="submit">Lagre navn</button></p>{% endif %}
 </form>
+{% for u in usage %}
+<form id="regel-{{ u.number }}" method="post" action="/overforingsregler">
+  <input type="hidden" name="kind" value="konto"><input type="hidden" name="value" value="{{ u.number }}">
+  <input type="hidden" name="tilbake" value="/kontonumre">
+</form>
+{% endfor %}
+
+<h2>Regnes som overføring mellom egne kontoer</h2>
+{% if rules %}
+<table>
+  <thead><tr><th>Regel</th><th></th></tr></thead>
+  <tbody>
+  {% for r in rules %}
+    <tr>
+      <td>{% if r.kind == 'konto' %}Kontonummer <code>{{ r.value|kontonr }}</code>{% else %}Omtale «{{ r.value }}»{% endif %}</td>
+      <td class="num"><form method="post" action="/overforingsregler/{{ r.id }}/slett" class="inline"><button type="submit" class="secondary small">Fjern</button></form></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Ingen egne regler. Overføringer mellom kontoene du har importert finnes automatisk. Bruk «Er overføring» på oversikten eller «Egen konto» over for resten.</p>
+{% endif %}
+
 {% for a in own_accounts %}
 <form id="slett-konto-{{ a.id }}" method="post" action="/kontoer/{{ a.id }}/slett"
       data-confirm="Slette kontoen «{{ a.name }}» med alle transaksjoner og importer? Dette kan ikke angres."></form>

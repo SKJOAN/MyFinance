@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from .accounts import format_number, load_aliases, normalize, numbers_in
 from .config import settings
-from .models import Account, ImportBatch, Transaction
+from .models import Account, ImportBatch, Transaction, TransferRule
 
 MIN_VOTES = 2
 DATE_SLACK = 1  # dager forskjell som godtas mellom fra- og til-føring
@@ -195,12 +195,35 @@ def mark_transfers(session: Session) -> int:
     """
     accounts = {a.id: a for a in session.scalars(select(Account))}
     own = {a.account_number: a.id for a in accounts.values() if a.account_number}
+    rules = list(session.scalars(select(TransferRule)))
+    text_rules = {normalize_text(r.value) for r in rules if r.kind == "tekst"}
+    number_rules = {r.value for r in rules if r.kind == "konto"}
     txs = list(session.scalars(select(Transaction)))
     by_amount_date: dict[tuple, list[Transaction]] = defaultdict(list)
     for tx in txs:
         by_amount_date[(tx.amount, tx.date)].append(tx)
 
     transfer_ids: set[int] = set()
+
+    def mark_counterpart(tx: Transaction, allowed) -> bool:
+        for delta in sorted(range(-DATE_SLACK, DATE_SLACK + 1), key=abs):
+            candidates = [
+                o for o in by_amount_date.get((-tx.amount, tx.date + timedelta(days=delta)), [])
+                if o.account_id != tx.account_id and o.id not in transfer_ids and allowed(o)
+            ]
+            if candidates:
+                transfer_ids.update({tx.id, candidates[0].id})
+                return True
+        return False
+
+    # Regler satt av brukeren
+    for tx in txs:
+        numbers = numbers_in(tx)
+        if normalize_text(tx.description) in text_rules or any(n in number_rules for n in numbers):
+            transfer_ids.add(tx.id)
+            # Motposten på en annen egen konto er samme overføring
+            mark_counterpart(tx, lambda o: True)
+
     for tx in txs:
         numbers = [n for n in numbers_in(tx) if n != accounts[tx.account_id].account_number]
         if not numbers:
@@ -209,18 +232,51 @@ def mark_transfers(session: Session) -> int:
         if own_target is not None:
             transfer_ids.add(tx.id)
         # Finn motposten på en annen egen konto
-        for delta in sorted(range(-DATE_SLACK, DATE_SLACK + 1), key=abs):
-            candidates = [
-                o for o in by_amount_date.get((-tx.amount, tx.date + timedelta(days=delta)), [])
-                if o.account_id != tx.account_id and o.id not in transfer_ids
-                and (o.account_id == own_target
-                     or (own_target is None and accounts[o.account_id].account_number in (None, *numbers)))
-            ]
-            if candidates:
-                transfer_ids.update({tx.id, candidates[0].id})
-                break
+        mark_counterpart(
+            tx,
+            lambda o: o.account_id == own_target
+            or (own_target is None and accounts[o.account_id].account_number is None),
+        )
 
     for tx in txs:
         tx.is_transfer = tx.id in transfer_ids
     session.commit()
     return len(transfer_ids)
+
+
+def normalize_text(text: str) -> str:
+    return " ".join((text or "").split()).casefold()
+
+
+def add_rule(session: Session, kind: str, value: str) -> None:
+    value = value.strip()
+    if kind == "konto":
+        value = normalize(value) or ""
+    if kind not in ("tekst", "konto") or not value:
+        raise ValueError("Ugyldig regel.")
+    exists = session.scalar(select(TransferRule).where(TransferRule.kind == kind, TransferRule.value == value))
+    if not exists:
+        session.add(TransferRule(kind=kind, value=value[:500]))
+        session.commit()
+
+
+def remove_rule(session: Session, rule_id: int) -> None:
+    rule = session.get(TransferRule, rule_id)
+    if rule:
+        session.delete(rule)
+        session.commit()
+
+
+def top_counterparties(session: Session, since, direction: str, limit: int = 12) -> list[dict]:
+    """Største poster inn eller ut (uten overføringer), gruppert på omtale."""
+    groups: dict[str, dict] = {}
+    q = select(Transaction).where(Transaction.is_transfer.is_(False), Transaction.date >= since)
+    q = q.where(Transaction.amount > 0) if direction == "inn" else q.where(Transaction.amount < 0)
+    for tx in session.scalars(q):
+        key = normalize_text(tx.description)
+        g = groups.setdefault(key, {"description": tx.description.strip(), "sum": 0, "count": 0,
+                                    "numbers": numbers_in(tx)})
+        g["sum"] += tx.amount
+        g["count"] += 1
+    ranked = sorted(groups.values(), key=lambda g: abs(g["sum"]), reverse=True)
+    return ranked[:limit]

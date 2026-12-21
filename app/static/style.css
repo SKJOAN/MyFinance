@@ -54,3 +54,5 @@ a.button.secondary { background:var(--card); color:var(--accent); }
 .tag-own { background:#e6f4ea; color:#1a6b37; }
 .small-text { font-size:.8rem; line-height:1.3; }
 tr.transfer td { color:var(--muted); }
+.two-col { display:grid; grid-template-columns:repeat(auto-fit, minmax(420px, 1fr)); gap:1.2rem; margin-bottom:1rem; }
+.two-col h3 { margin:.2rem 0 .5rem; }

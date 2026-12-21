@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -18,7 +18,7 @@ from .ai import PROVIDERS, AIError, build_provider, load_ai_config, save_ai_conf
 from .config import settings
 from .db import get_session, init_db
 from .importer import import_csv
-from .models import Account, ImportBatch, Transaction
+from .models import Account, ImportBatch, Transaction, TransferRule
 from .sparebank1 import CsvFormatError
 
 BASE_DIR = Path(__file__).parent
@@ -91,6 +91,7 @@ def dashboard(request: Request, session: Session = Depends(get_session)):
         for r in reversed(rows)
     ]
     config = load_ai_config(session)
+    since = (stats[2] - timedelta(days=365)) if stats[2] else date.today()
     return templates.TemplateResponse(
         request,
         "dashboard.html",
@@ -100,6 +101,9 @@ def dashboard(request: Request, session: Session = Depends(get_session)):
             "transfers": transfers,
             "transfer_count": transfer_count,
             "transfer_sum": transfer_sum or 0,
+            "top_in": identify.top_counterparties(session, since, "inn"),
+            "top_out": identify.top_counterparties(session, since, "ut"),
+            "since": since,
             "count": stats[0],
             "first": stats[1],
             "last": stats[2],
@@ -330,6 +334,28 @@ def data_delete_all(bekreft: str = Form(""), session: Session = Depends(get_sess
     return _back("/data", "Alle transaksjoner, importer og kontoer er slettet. AI-innstillingene er beholdt.")
 
 
+# ---------- Overføringsregler ----------
+
+@app.post("/overforingsregler")
+def transfer_rule_add(kind: str = Form(...), value: str = Form(...), tilbake: str = Form("/"),
+                      session: Session = Depends(get_session)):
+    back = tilbake if tilbake.startswith("/") else "/"
+    try:
+        identify.add_rule(session, kind, value)
+    except ValueError as exc:
+        return _back(back, str(exc), error=True)
+    count = identify.mark_transfers(session)
+    shown = accounts.format_number(value) if kind == "konto" else value
+    return _back(back, f"«{shown}» regnes nå som overføring mellom egne kontoer. {count} poster er merket som overføring.")
+
+
+@app.post("/overforingsregler/{rule_id}/slett")
+def transfer_rule_remove(rule_id: int, session: Session = Depends(get_session)):
+    identify.remove_rule(session, rule_id)
+    identify.mark_transfers(session)
+    return _back("/kontonumre", "Regelen er fjernet.")
+
+
 # ---------- Kontonumre ----------
 
 @app.get("/kontonumre", response_class=HTMLResponse)
@@ -342,6 +368,8 @@ def _accounts_context(session: Session, **extra) -> dict:
         "usage": accounts.account_usage(session),
         "own_accounts": session.scalars(select(Account).order_by(Account.id)).all(),
         "account_guesses": identify.guess_for_accounts(session),
+        "rules": session.scalars(select(TransferRule).order_by(TransferRule.kind, TransferRule.value)).all(),
+        "rule_numbers": {r.value for r in session.scalars(select(TransferRule).where(TransferRule.kind == "konto"))},
         "own": identify.own_numbers(session),
         **extra,
     }

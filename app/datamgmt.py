@@ -18,6 +18,7 @@ from .models import (
     Category,
     ImportBatch,
     Transaction,
+    TransferRule,
 )
 
 BACKUP_FORMAT = "myfinance-backup"
@@ -96,6 +97,7 @@ def delete_all(session: Session, include_settings: bool = False) -> None:
     session.execute(delete(ImportBatch))
     session.execute(delete(Account))
     session.execute(delete(AccountAlias))
+    session.execute(delete(TransferRule))
     session.execute(update(Category).values(parent_id=None))
     session.execute(delete(Category))
     if include_settings:
@@ -141,6 +143,7 @@ def export_backup(session: Session) -> dict:
         "categories": _rows(session, Category),
         "import_batches": _rows(session, ImportBatch),
         "transactions": _rows(session, Transaction),
+        "transfer_rules": _rows(session, TransferRule),
         "app_settings": settings,
     }
 
@@ -201,7 +204,7 @@ def restore_backup(session: Session, raw: bytes) -> dict[str, int]:
     # Nye id-er tildeles, og koblingene mellom tabellene oversettes
     account_ids: dict[int, int] = {}
     for row in data.get("accounts", []):
-        acc = Account(name=row["name"], **_ts(row, "created_at"))
+        acc = Account(name=row["name"], account_number=row.get("account_number"), **_ts(row, "created_at"))
         session.add(acc)
         session.flush()
         account_ids[row["id"]] = acc.id
@@ -252,6 +255,9 @@ def restore_backup(session: Session, raw: bytes) -> dict[str, int]:
             **_ts(row, "created_at"),
         ))
         count += 1
+
+    for row in data.get("transfer_rules", []):
+        session.add(TransferRule(kind=row["kind"], value=row["value"]))
 
     for row in data.get("app_settings", []):
         if row["key"] in SECRET_SETTINGS:
