@@ -5,10 +5,11 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
+from fastapi import Depends, FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.datastructures import UploadFile as StarletteUploadFile
 from sqlalchemy import String, case, func, or_, select, text
 from sqlalchemy.orm import Session
 
@@ -91,38 +92,31 @@ def import_page(request: Request, session: Session = Depends(get_session)):
 
 
 @app.post("/import", response_class=HTMLResponse)
-async def import_upload(
-    request: Request,
-    file: UploadFile = File(...),
-    account_id: int | None = Form(None),
-    session: Session = Depends(get_session),
-):
-    ctx = {}
-    data = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
-    if len(data) > settings.max_upload_mb * 1024 * 1024:
-        ctx["error"] = f"Filen er større enn {settings.max_upload_mb} MB."
-    elif not data:
-        ctx["error"] = "Ingen fil valgt."
-    else:
+async def import_upload(request: Request, session: Session = Depends(get_session)):
+    """Importerer én eller flere CSV-filer. Hver fil importeres for seg, så en feil
+    i én fil stopper ikke de andre. Konto velges automatisk om ikke annet er valgt."""
+    form = await request.form()
+    files = [f for f in form.getlist("files") if isinstance(f, StarletteUploadFile) and f.filename]
+    limit = settings.max_upload_mb * 1024 * 1024
+    results, errors = [], []
+    for index, upload in enumerate(files):
+        name = upload.filename or f"fil {index + 1}"
+        data = await upload.read(limit + 1)
+        if len(data) > limit:
+            errors.append((name, f"Filen er større enn {settings.max_upload_mb} MB."))
+            continue
         try:
-            ctx["result"] = import_csv(
-                session, data, file.filename or "ukjent.csv", _import_account_name(session, account_id)
-            )
+            target = str(form.get(f"target_{index}", "auto"))
+            results.append(import_csv(session, data, name, target=target))
         except CsvFormatError as exc:
             session.rollback()
-            ctx["error"] = str(exc)
+            errors.append((name, str(exc)))
+    ctx = {"results": results, "errors": errors}
+    if not files:
+        ctx["error"] = "Ingen fil valgt."
     ctx.update(_import_context(session))
-    return templates.TemplateResponse(request, "import.html", ctx, status_code=400 if "error" in ctx else 200)
-
-
-def _import_account_name(session: Session, account_id: int | None) -> str:
-    """Importen spør ikke om kontonavn. Navn settes etterpå under Kontoer."""
-    if account_id is not None:
-        account = session.get(Account, account_id)
-        if account:
-            return account.name
-    first = session.scalars(select(Account).order_by(Account.id)).first()
-    return first.name if first else settings.default_account
+    status = 400 if files == [] or (errors and not results) else 200
+    return templates.TemplateResponse(request, "import.html", ctx, status_code=status)
 
 
 def _import_context(session: Session) -> dict:

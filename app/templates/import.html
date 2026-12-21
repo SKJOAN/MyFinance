@@ -2,24 +2,68 @@
 {% block title %}Importer CSV – MyFinance{% endblock %}
 {% block content %}
 <h1>Importer transaksjoner</h1>
-<p>Last opp CSV-eksport fra Sparebank 1 (kontooversikt). Transaksjoner som allerede finnes blir hoppet over, så du kan trygt laste opp overlappende perioder. Navn på kontoer og kontonumre setter du etterpå under <a href="/kontonumre">Kontoer</a>.</p>
+<p>Last opp en eller flere CSV-eksporter fra Sparebank 1, gjerne fra flere kontoer på en gang. Transaksjoner som allerede finnes blir hoppet over, så du kan trygt laste opp overlappende perioder. Navn på kontoer og kontonumre setter du etterpå under <a href="/kontonumre">Kontoer</a>.</p>
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
-{% if result %}
-  <p class="ok">Ferdig: {{ result.inserted }} nye transaksjoner lagt til, {{ result.skipped }} fantes fra før (av {{ result.total }} i filen).</p>
+{% if results or errors %}
+<div class="card result-list">
+  <strong>Resultat</strong>
+  <ul>
+  {% for r in results %}
+    <li class="ok">{{ r.filename }}: {{ r.inserted }} nye, {{ r.skipped }} fantes fra før → {{ r.account_name }}{% if r.new_account %} <span class="muted">(ny konto, gi den navn under <a href="/kontonumre">Kontoer</a> når du vil)</span>{% endif %}</li>
+  {% endfor %}
+  {% for name, msg in errors %}
+    <li class="error">{{ name }}: {{ msg }}</li>
+  {% endfor %}
+  </ul>
+</div>
 {% endif %}
 
-<form method="post" action="/import" enctype="multipart/form-data" class="card">
-  {% if account_list|length > 1 %}
-  <label>Konto
-    <select name="account_id">{% for a in account_list %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select>
+<form method="post" action="/import" enctype="multipart/form-data" class="card upload" id="upload-form">
+  <label class="dropzone" id="dropzone">
+    <span><strong>Velg CSV-filer</strong> eller dra dem hit. Du kan velge flere samtidig.</span>
+    <input type="file" name="files" id="files" accept=".csv,text/csv" multiple required>
   </label>
-  {% endif %}
-  <label>CSV-fil
-    <input type="file" name="file" accept=".csv,text/csv" required>
-  </label>
+  <table id="file-table" hidden>
+    <thead><tr><th>Fil</th><th>Konto</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p class="muted">«Automatisk» legger fila på kontoen den overlapper med fra før. Velg «Ny konto» for en konto du ikke har importert før.</p>
   <button type="submit">Importer</button>
 </form>
+<script id="account-options" type="application/json">{{ account_list|map(attribute='id')|list|tojson }}</script>
+<script>
+(function () {
+  const accounts = {{ account_list|map(attribute='name')|list|tojson }};
+  const ids = JSON.parse(document.getElementById("account-options").textContent);
+  const input = document.getElementById("files");
+  const table = document.getElementById("file-table");
+  const zone = document.getElementById("dropzone");
+  function render() {
+    const body = table.querySelector("tbody");
+    body.innerHTML = "";
+    [...input.files].forEach((f, i) => {
+      const tr = document.createElement("tr");
+      const name = document.createElement("td");
+      name.textContent = f.name;
+      const sel = document.createElement("select");
+      sel.name = "target_" + i;
+      sel.add(new Option("Automatisk", "auto"));
+      ids.forEach((id, j) => sel.add(new Option(accounts[j], String(id))));
+      sel.add(new Option("Ny konto", "ny"));
+      const cell = document.createElement("td");
+      cell.appendChild(sel);
+      tr.append(name, cell);
+      body.appendChild(tr);
+    });
+    table.hidden = input.files.length === 0;
+  }
+  input.addEventListener("change", render);
+  ["dragenter", "dragover"].forEach((e) => zone.addEventListener(e, (ev) => { ev.preventDefault(); zone.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((e) => zone.addEventListener(e, () => zone.classList.remove("over")));
+  zone.addEventListener("drop", (ev) => { ev.preventDefault(); input.files = ev.dataTransfer.files; render(); });
+})();
+</script>
 
 {% if batches %}
 <h2>Tidligere importer</h2>
