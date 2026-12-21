@@ -94,7 +94,7 @@ def import_page(request: Request, session: Session = Depends(get_session)):
 async def import_upload(
     request: Request,
     file: UploadFile = File(...),
-    account: str = Form(""),
+    account_id: int | None = Form(None),
     session: Session = Depends(get_session),
 ):
     ctx = {}
@@ -106,9 +106,8 @@ async def import_upload(
     else:
         try:
             ctx["result"] = import_csv(
-                session, data, file.filename or "ukjent.csv", account or settings.default_account
+                session, data, file.filename or "ukjent.csv", _import_account_name(session, account_id)
             )
-            ctx["unnamed"] = sum(1 for u in accounts.account_usage(session) if not u.name)
         except CsvFormatError as exc:
             session.rollback()
             ctx["error"] = str(exc)
@@ -116,10 +115,20 @@ async def import_upload(
     return templates.TemplateResponse(request, "import.html", ctx, status_code=400 if "error" in ctx else 200)
 
 
+def _import_account_name(session: Session, account_id: int | None) -> str:
+    """Importen spør ikke om kontonavn. Navn settes etterpå under Kontoer."""
+    if account_id is not None:
+        account = session.get(Account, account_id)
+        if account:
+            return account.name
+    first = session.scalars(select(Account).order_by(Account.id)).first()
+    return first.name if first else settings.default_account
+
+
 def _import_context(session: Session) -> dict:
     batches = session.scalars(select(ImportBatch).order_by(ImportBatch.id.desc()).limit(20)).all()
-    accounts = session.scalars(select(Account.name).order_by(Account.name)).all()
-    return {"batches": batches, "accounts": accounts, "default_account": settings.default_account}
+    account_list = session.scalars(select(Account).order_by(Account.id)).all()
+    return {"batches": batches, "account_list": account_list}
 
 
 @app.get("/transaksjoner", response_class=HTMLResponse)
@@ -183,17 +192,28 @@ def health(session: Session = Depends(get_session)):
 
 @app.get("/kontonumre", response_class=HTMLResponse)
 def account_numbers(request: Request, session: Session = Depends(get_session)):
-    return templates.TemplateResponse(request, "accounts.html", {"usage": accounts.account_usage(session)})
+    return templates.TemplateResponse(request, "accounts.html", _accounts_context(session))
+
+
+def _accounts_context(session: Session, **extra) -> dict:
+    return {
+        "usage": accounts.account_usage(session),
+        "own_accounts": session.scalars(select(Account).order_by(Account.id)).all(),
+        **extra,
+    }
 
 
 @app.post("/kontonumre", response_class=HTMLResponse)
 async def account_numbers_save(request: Request, session: Session = Depends(get_session)):
     form = await request.form()
     names = {k.removeprefix("navn_"): str(v) for k, v in form.items() if k.startswith("navn_")}
+    own = {int(k.removeprefix("konto_")): str(v) for k, v in form.items() if k.startswith("konto_")}
+    error = accounts.rename_accounts(session, own)
+    if error:
+        session.rollback()
+        return templates.TemplateResponse(request, "accounts.html", _accounts_context(session, error=error), status_code=400)
     accounts.save_aliases(session, names)
-    return templates.TemplateResponse(
-        request, "accounts.html", {"usage": accounts.account_usage(session), "saved": True}
-    )
+    return templates.TemplateResponse(request, "accounts.html", _accounts_context(session, saved=True))
 
 
 # ---------- AI-innstillinger ----------

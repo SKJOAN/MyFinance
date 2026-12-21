@@ -14,7 +14,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import AccountAlias, Transaction
+from .models import Account, AccountAlias, Transaction
 
 _IN_TEXT = re.compile(r"\b(?:til|fra)\s*:?\s*((?:\d[\s.]?){10}\d)\b", re.IGNORECASE)
 
@@ -105,3 +105,29 @@ def numbers_matching_name(session: Session, q: str) -> list[str]:
 def description_variants(number: str) -> list[str]:
     """Skrivemåter et kontonummer kan ha i omtalen, for søk i databasen."""
     return [number, f"{number[:4]} {number[4:6]} {number[6:]}", format_number(number)]
+
+
+def rename_accounts(session: Session, names: dict[int, str]) -> str | None:
+    """Gir importerte kontoer nye navn. Returnerer en feilmelding ved ugyldige navn."""
+    wanted: dict[int, str] = {}
+    for account_id, name in names.items():
+        name = name.strip()[:100]
+        if not name:
+            return "En konto må ha et navn."
+        wanted[account_id] = name
+    if len({n.casefold() for n in wanted.values()}) != len(wanted):
+        return "To kontoer kan ikke ha samme navn."
+    accounts = {a.id: a for a in session.scalars(select(Account))}
+    others = {a.name.casefold() for i, a in accounts.items() if i not in wanted}
+    if any(n.casefold() in others for n in wanted.values()):
+        return "Navnet er allerede brukt på en annen konto."
+    # To steg, så to kontoer kan bytte navn uten å kollidere på unik-indeksen
+    for account_id in wanted:
+        if account_id in accounts:
+            accounts[account_id].name = f"__tmp_{account_id}"
+    session.flush()
+    for account_id, name in wanted.items():
+        if account_id in accounts:
+            accounts[account_id].name = name
+    session.flush()
+    return None

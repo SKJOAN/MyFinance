@@ -2,21 +2,19 @@
 {% block title %}Importer CSV – MyFinance{% endblock %}
 {% block content %}
 <h1>Importer transaksjoner</h1>
-<p>Last opp CSV-eksport fra Sparebank 1 (kontooversikt). Transaksjoner som allerede finnes blir hoppet over, så du kan trygt laste opp overlappende perioder.</p>
+<p>Last opp CSV-eksport fra Sparebank 1 (kontooversikt). Transaksjoner som allerede finnes blir hoppet over, så du kan trygt laste opp overlappende perioder. Navn på kontoer og kontonumre setter du etterpå under <a href="/kontonumre">Kontoer</a>.</p>
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if result %}
   <p class="ok">Ferdig: {{ result.inserted }} nye transaksjoner lagt til, {{ result.skipped }} fantes fra før (av {{ result.total }} i filen).</p>
-  {% if unnamed %}
-  <p class="notice">Filen inneholder {{ unnamed }} {{ 'kontonummer' if unnamed == 1 else 'kontonumre' }} uten navn. <a href="/kontonumre">Gi dem navn</a>, så blir transaksjonslisten lettere å lese.</p>
-  {% endif %}
 {% endif %}
 
 <form method="post" action="/import" enctype="multipart/form-data" class="card">
+  {% if account_list|length > 1 %}
   <label>Konto
-    <input name="account" list="accounts" value="{{ default_account }}" required>
-    <datalist id="accounts">{% for a in accounts %}<option value="{{ a }}">{% endfor %}</datalist>
+    <select name="account_id">{% for a in account_list %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select>
   </label>
+  {% endif %}
   <label>CSV-fil
     <input type="file" name="file" accept=".csv,text/csv" required>
   </label>
