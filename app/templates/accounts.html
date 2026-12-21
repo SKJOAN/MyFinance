@@ -15,12 +15,14 @@
   <tbody>
   {% for a in own_accounts %}
     <tr>
-      <td><input name="konto_{{ a.id }}" value="{{ a.name }}" maxlength="100" required aria-label="Navn på konto"></td>
+      <td><input name="konto_{{ a.id }}" value="{{ a.name }}" maxlength="100" required aria-label="Navn på konto">{% if a.is_card %} <span class="tag">Kredittkort</span>{% endif %}</td>
       <td>
+        {% if a.is_card %}<span class="muted">Kjøp er utgifter, innbetalinger er overføringer</span>{% else %}
         <input name="nummer_{{ a.id }}" value="{{ a.account_number|kontonr if a.account_number else '' }}" placeholder="1234.56.78901" aria-label="Kontonummer for {{ a.name }}">
         {% set g = account_guesses.get(a.id) %}
         {% if not a.account_number and g and g.number %}
           <div class="muted">Forslag: {{ g.number|kontonr }} ({{ g.votes }} overføringer passer{% if not g.confident %}, usikkert{% endif %})</div>
+        {% endif %}
         {% endif %}
       </td>
       <td class="num"><button type="submit" class="danger small" form="slett-konto-{{ a.id }}">Slett konto</button></td>

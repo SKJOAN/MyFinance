@@ -204,7 +204,12 @@ def restore_backup(session: Session, raw: bytes) -> dict[str, int]:
     # Nye id-er tildeles, og koblingene mellom tabellene oversettes
     account_ids: dict[int, int] = {}
     for row in data.get("accounts", []):
-        acc = Account(name=row["name"], account_number=row.get("account_number"), **_ts(row, "created_at"))
+        acc = Account(
+            name=row["name"],
+            account_number=row.get("account_number"),
+            kind=row.get("kind") or "bank",
+            **_ts(row, "created_at"),
+        )
         session.add(acc)
         session.flush()
         account_ids[row["id"]] = acc.id

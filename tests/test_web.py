@@ -26,7 +26,7 @@ def test_upload_bad_file(session):
     client = make_client(session)
     r = client.post("/import", files={"files": ("x.csv", b"foo;bar\n1;2\n", "text/csv")})
     assert r.status_code == 400
-    assert "Uventede kolonner" in r.text
+    assert "Ukjent filformat" in r.text
 
 
 def test_settings_page_saves_and_keeps_key(session, monkeypatch):
@@ -107,7 +107,7 @@ def test_bulk_import_several_files(session, sample_csv):
     assert r.status_code == 200
     assert "a.csv: 8 nye" in r.text and "→ Brukskonto" in r.text
     assert "b.csv: 1 nye" in r.text and "→ Konto 2" in r.text and "ny konto" in r.text
-    assert "c.csv: Uventede kolonner" in r.text
+    assert "c.csv: Ukjent filformat" in r.text
 
 
 def test_auto_matches_account_by_overlap(session):

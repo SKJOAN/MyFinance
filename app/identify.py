@@ -22,6 +22,9 @@ from .models import Account, ImportBatch, Transaction, TransferRule
 
 MIN_VOTES = 2
 DATE_SLACK = 1  # dager forskjell som godtas mellom fra- og til-føring
+CARD_SLACK = 4  # innbetaling til kort kan bokføres noen dager etter at den trekkes fra kontoen
+CARD_PAYMENT_TEXTS = ("innbetaling",)
+FROM_CARD_TEXTS = ("overføring fra kredittkort",)
 
 
 @dataclass
@@ -67,14 +70,20 @@ def _guess(counter: Counter, exclude: set[str] = frozenset()) -> Guess:
     return Guess(ranked[0][0], ranked[0][1], ranked[1][1] if len(ranked) > 1 else 0)
 
 
+def _card_ids(session: Session) -> set[int]:
+    return set(session.scalars(select(Account.id).where(Account.kind == "kredittkort")))
+
+
 def guess_for_batches(session: Session) -> dict[int, Guess]:
-    votes = _votes(session, lambda tx: tx.import_batch_id)
+    cards = _card_ids(session)
+    votes = _votes(session, lambda tx: None if tx.account_id in cards else tx.import_batch_id)
     return {batch_id: _guess(c) for batch_id, c in votes.items()}
 
 
 def guess_for_accounts(session: Session) -> dict[int, Guess]:
     taken = {a.account_number: a.id for a in session.scalars(select(Account)) if a.account_number}
-    votes = _votes(session, lambda tx: tx.account_id)
+    cards = _card_ids(session)
+    votes = _votes(session, lambda tx: None if tx.account_id in cards else tx.account_id)
     result = {}
     for account_id, counter in votes.items():
         exclude = {n for n, owner in taken.items() if owner != account_id}
@@ -205,8 +214,8 @@ def mark_transfers(session: Session) -> int:
 
     transfer_ids: set[int] = set()
 
-    def mark_counterpart(tx: Transaction, allowed) -> bool:
-        for delta in sorted(range(-DATE_SLACK, DATE_SLACK + 1), key=abs):
+    def mark_counterpart(tx: Transaction, allowed, slack: int = DATE_SLACK) -> bool:
+        for delta in sorted(range(-slack, slack + 1), key=abs):
             candidates = [
                 o for o in by_amount_date.get((-tx.amount, tx.date + timedelta(days=delta)), [])
                 if o.account_id != tx.account_id and o.id not in transfer_ids and allowed(o)
@@ -215,6 +224,24 @@ def mark_transfers(session: Session) -> int:
                 transfer_ids.update({tx.id, candidates[0].id})
                 return True
         return False
+
+    # Kredittkort: innbetalinger til kortet er overføringer (kjøpene er utgiftene).
+    # Betalingen fra en bankkonto er samme overføring og merkes også.
+    for tx in txs:
+        account = accounts[tx.account_id]
+        text = normalize_text(tx.description)
+        if account.is_card and tx.amount > 0 and text.startswith(CARD_PAYMENT_TEXTS):
+            transfer_ids.add(tx.id)
+            for day in (tx.date, tx.interest_date):
+                if day is None:
+                    continue
+                probe = Transaction(id=tx.id, account_id=tx.account_id, amount=tx.amount, date=day)
+                if mark_counterpart(probe, lambda o: not accounts[o.account_id].is_card, CARD_SLACK):
+                    break
+        elif not account.is_card and text.startswith(FROM_CARD_TEXTS):
+            # Penger flyttet fra kortet til kontoen er lån på kortet, ikke inntekt
+            transfer_ids.add(tx.id)
+            mark_counterpart(tx, lambda o: accounts[o.account_id].is_card, CARD_SLACK)
 
     # Regler satt av brukeren
     for tx in txs:

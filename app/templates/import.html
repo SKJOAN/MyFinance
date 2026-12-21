@@ -2,7 +2,7 @@
 {% block title %}Importer CSV – MyFinance{% endblock %}
 {% block content %}
 <h1>Importer transaksjoner</h1>
-<p>Last opp en eller flere CSV-eksporter fra Sparebank 1, gjerne fra flere kontoer på en gang. Transaksjoner som allerede finnes blir hoppet over, så du kan trygt laste opp overlappende perioder. Navn på kontoer og kontonumre setter du etterpå under <a href="/kontonumre">Kontoer</a>.</p>
+<p>Last opp en eller flere CSV-eksporter fra Sparebank 1, gjerne fra flere kontoer på en gang. Kredittkort-eksporten kjennes igjen automatisk og legges på en egen kredittkortkonto. Transaksjoner som allerede finnes blir hoppet over, så du kan trygt laste opp overlappende perioder. Navn på kontoer og kontonumre setter du etterpå under <a href="/kontonumre">Kontoer</a>.</p>
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if results or errors %}
@@ -10,7 +10,7 @@
   <strong>Resultat</strong>
   <ul>
   {% for r in results %}
-    <li class="ok">{{ r.filename }}: {{ r.inserted }} nye, {{ r.skipped }} fantes fra før → {{ r.account_name }}{% if r.new_account %} <span class="muted">(ny konto, gi den navn under <a href="/kontonumre">Kontoer</a> når du vil)</span>{% endif %}</li>
+    <li class="ok">{{ r.filename }}: {{ r.inserted }} nye, {{ r.skipped }} fantes fra før → {{ r.account_name }}{% if r.file_format == "kredittkort" %} <span class="tag">kredittkort</span>{% endif %}{% if r.new_account %} <span class="muted">(ny konto, gi den navn under <a href="/kontonumre">Kontoer</a> når du vil)</span>{% endif %}</li>
   {% endfor %}
   {% for c in identified or [] %}
     <li>Kjent igjen: {{ c }}</li>

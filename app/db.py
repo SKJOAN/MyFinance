@@ -32,6 +32,7 @@ def get_session():
 ADDED_COLUMNS = [
     ("accounts", "account_number", "VARCHAR(11)"),
     ("transactions", "is_transfer", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("accounts", "kind", "VARCHAR(20) NOT NULL DEFAULT 'bank'"),
 ]
 
 
