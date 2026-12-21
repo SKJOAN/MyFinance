@@ -1,15 +1,30 @@
 {% extends "base.html" %}
-{% block title %}Kontonumre – MyFinance{% endblock %}
+{% block title %}Kontoer – MyFinance{% endblock %}
 {% block content %}
-<h1>Kontonumre</h1>
-<p>Kontonumre som finnes i transaksjonene dine. Gi dem navn, f.eks. «Sparekonto» eller «Felleskonto», så vises navnet i transaksjonslisten og du kan søke på det.</p>
+<h1>Kontoer</h1>
 
 {% if saved %}<p class="ok">Navnene er lagret.</p>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
 
+<form method="post" action="/kontonumre">
+{% if own_accounts %}
+<h2>Dine kontoer</h2>
+<p>Kontoene du har importert transaksjoner til.</p>
+<table>
+  <thead><tr><th>Navn</th></tr></thead>
+  <tbody>
+  {% for a in own_accounts %}
+    <tr><td><input name="konto_{{ a.id }}" value="{{ a.name }}" maxlength="100" required aria-label="Navn på konto"></td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2>Kontonumre i transaksjonene</h2>
+<p>Kontonumre som finnes i transaksjonene dine. Gi dem navn, f.eks. «Sparekonto» eller «Felleskonto», så vises navnet i transaksjonslisten og du kan søke på det.</p>
 {% if not usage %}
   <p class="notice">Fant ingen kontonumre ennå. <a href="/import">Importer transaksjoner</a> først.</p>
 {% else %}
-<form method="post" action="/kontonumre">
   <table>
     <thead><tr><th>Kontonummer</th><th>Navn</th><th class="num">Transaksjoner</th><th class="num">Sum</th><th>Sist brukt</th></tr></thead>
     <tbody>
@@ -24,8 +39,8 @@
     {% endfor %}
     </tbody>
   </table>
-  <p class="muted">La feltet stå tomt for å fjerne et navn.</p>
-  <button type="submit">Lagre navn</button>
-</form>
+  <p class="muted">La feltet stå tomt for å fjerne navnet på et kontonummer.</p>
 {% endif %}
+  {% if own_accounts or usage %}<p><button type="submit">Lagre navn</button></p>{% endif %}
+</form>
 {% endblock %}

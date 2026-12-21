@@ -11,7 +11,7 @@ def make_client(session):
 
 def test_upload_and_list(session, sample_csv):
     client = make_client(session)
-    r = client.post("/import", data={"account": "Brukskonto"}, files={"file": ("x.csv", sample_csv, "text/csv")})
+    r = client.post("/import", files={"file": ("x.csv", sample_csv, "text/csv")})
     assert r.status_code == 200
     assert "8 nye transaksjoner" in r.text
     r = client.get("/transaksjoner?q=matbutikk")
@@ -24,7 +24,7 @@ def test_upload_and_list(session, sample_csv):
 
 def test_upload_bad_file(session):
     client = make_client(session)
-    r = client.post("/import", data={"account": "Brukskonto"}, files={"file": ("x.csv", b"foo;bar\n1;2\n", "text/csv")})
+    r = client.post("/import", files={"file": ("x.csv", b"foo;bar\n1;2\n", "text/csv")})
     assert r.status_code == 400
     assert "Uventede kolonner" in r.text
 
@@ -49,7 +49,7 @@ def test_settings_page_saves_and_keeps_key(session, monkeypatch):
 
 def test_dashboard_chart_data(session, sample_csv):
     client = make_client(session)
-    client.post("/import", data={"account": "Brukskonto"}, files={"file": ("x.csv", sample_csv, "text/csv")})
+    client.post("/import", files={"file": ("x.csv", sample_csv, "text/csv")})
     r = client.get("/")
     assert 'id="monthChart"' in r.text
     assert '"month": "2026-11"' in r.text
@@ -58,8 +58,8 @@ def test_dashboard_chart_data(session, sample_csv):
 def test_name_account_numbers(session):
     client = make_client(session)
     csv = b"Dato;Omtale;Rentedato;Inn;Ut;Til konto;Fra konto\n02.01.2026;Til:12345678901;;;-100;;\n03.01.2026;Butikk;;;-5;;\n"
-    r = client.post("/import", data={"account": "Brukskonto"}, files={"file": ("x.csv", csv, "text/csv")})
-    assert "1 kontonummer uten navn" in r.text
+    r = client.post("/import", files={"file": ("x.csv", csv, "text/csv")})
+    assert "uten navn" not in r.text
     r = client.get("/kontonumre")
     assert "1234.56.78901" in r.text
     r = client.post("/kontonumre", data={"navn_12345678901": "Sparekonto"})
@@ -68,3 +68,21 @@ def test_name_account_numbers(session):
     assert ">Sparekonto</span>" in r.text
     r = client.get("/transaksjoner?q=spare")
     assert "1 transaksjoner" in r.text
+
+
+def test_import_does_not_ask_for_name_and_rename_after(session, sample_csv):
+    client = make_client(session)
+    r = client.get("/import")
+    assert 'name="account' not in r.text
+    client.post("/import", files={"file": ("x.csv", sample_csv, "text/csv")})
+    r = client.get("/kontonumre")
+    assert 'value="Brukskonto"' in r.text
+    r = client.post("/kontonumre", data={"konto_1": "Lønnskonto"})
+    assert r.status_code == 200
+    r = client.get("/transaksjoner")
+    assert "Lønnskonto" in r.text
+    # Ny import havner på samme konto
+    r = client.post("/import", files={"file": ("x.csv", sample_csv, "text/csv")})
+    assert "0 nye transaksjoner" in r.text
+    r = client.post("/kontonumre", data={"konto_1": ""})
+    assert r.status_code == 400
