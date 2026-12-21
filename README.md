@@ -17,7 +17,7 @@ cp .env.example .env        # sett minst POSTGRES_PASSWORD
 docker compose up -d --build
 ```
 
-Åpne `http://<server>:8000`.
+Åpne `http://<server>:3002`.
 
 1. Gå til **Innstillinger**, velg AI-leverandør og modell. For Ollama hentes listen over
    modeller fra serveren din. For Claude, Gemini og ChatGPT limer du inn API-nøkkelen,
@@ -84,12 +84,12 @@ Databasen beholdes ved oppdatering.
    ```bash
    echo <token> | docker login ghcr.io -u SKJOAN --password-stdin
    ```
-2. Utviklingsmiljøet (følger `develop`, port 8001, egen database):
+2. Utviklingsmiljøet (følger `develop`, port 3003, egen database):
    ```bash
    cp .env.dev.example .env.dev      # sett POSTGRES_PASSWORD
    docker compose -p myfinance-dev --env-file .env.dev --profile autoupdate up -d
    ```
-3. Produksjon (følger `main`, port 8000). Sett `IMAGE_TAG=latest` i `.env` og start:
+3. Produksjon (følger `main`, port 3002). Sett `IMAGE_TAG=latest` i `.env` og start:
    ```bash
    docker compose --profile autoupdate up -d
    ```
