@@ -16,6 +16,39 @@
     </div>
     <div class="chart-wrap"><canvas id="monthChart" aria-label="Inn og ut per måned. Samme tall finnes i tabellen under." role="img"></canvas></div>
   </div>
+
+  <h2>Hvor kommer pengene fra, og hvor går de?</h2>
+  <p class="muted">De største postene siste 12 måneder (fra {{ since|dato }}), uten overføringer mellom egne kontoer.
+  Ser du penger som bare flyttes mellom deg, partneren og egne kontoer (for eksempel overføringer fra egen lønnskonto til regningskonto),
+  trykk <strong>Er overføring</strong>. Da holdes de utenfor inn og ut.</p>
+  <div class="two-col">
+  {% for title, rows in [('Inn', top_in), ('Ut', top_out)] %}
+    <div>
+    <h3>{{ title }}</h3>
+    <table>
+      <thead><tr><th>Omtale</th><th class="num">Antall</th><th class="num">Sum</th><th></th></tr></thead>
+      <tbody>
+      {% for g in rows %}
+        <tr>
+          <td><a href="/transaksjoner?q={{ (g.numbers[0] if g.numbers else g.description)|urlencode }}&fra={{ since }}">{{ g.description }}</a></td>
+          <td class="num">{{ g.count }}</td>
+          <td class="num {{ 'pos' if g.sum >= 0 else 'neg' }}">{{ g.sum|nok }}</td>
+          <td class="num">
+            <form method="post" action="/overforingsregler" class="inline"
+                  data-confirm="Regne alle poster med «{{ g.numbers[0]|kontonr if g.numbers else g.description }}» som overføring mellom egne kontoer?">
+              <input type="hidden" name="kind" value="{{ 'konto' if g.numbers else 'tekst' }}">
+              <input type="hidden" name="value" value="{{ g.numbers[0] if g.numbers else g.description }}">
+              <button type="submit" class="secondary small">Er overføring</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  {% endfor %}
+  </div>
+
   <details class="table-view">
     <summary>Vis som tabell</summary>
   <table>

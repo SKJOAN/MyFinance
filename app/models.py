@@ -53,6 +53,23 @@ class AccountAlias(Base):
     name: Mapped[str] = mapped_column(String(100))
 
 
+class TransferRule(Base):
+    """Regel som gjør at poster regnes som overføring mellom egne kontoer.
+
+    kind="tekst": omtalen er lik value (uten forskjell på store/små bokstaver),
+    f.eks. «Pia Askevold Skjørten» når hun overfører fra sin egen konto.
+    kind="konto": posten nevner kontonummeret value, f.eks. en sparekonto som ikke er importert.
+    """
+
+    __tablename__ = "transfer_rules"
+    __table_args__ = (UniqueConstraint("kind", "value", name="uq_transfer_rule"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    value: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 class Category(Base):
     __tablename__ = "categories"
 
