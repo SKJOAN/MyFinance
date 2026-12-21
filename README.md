@@ -52,6 +52,8 @@ transaksjonstekster og beløp sendt til leverandøren når AI-en brukes.
 
 ## CSV fra Sparebank 1
 
+Appen kjenner igjen to formater automatisk: kontoutskrift og kredittkort (`"Kjøpsdato";"Posteringsdato";"Beskrivelse";"Beløp";"Kortholders fornavn"`). Kredittkortfiler legges på en egen kredittkortkonto. Kjøpene på kortet regnes som utgifter, mens innbetalinger til kortet (og betalingen fra bankkontoen) regnes som overføringer.
+
 I nettbanken: velg konto, **Eksporter** og velg CSV. Formatet appen forventer er:
 
 ```

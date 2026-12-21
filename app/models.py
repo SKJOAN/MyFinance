@@ -32,7 +32,14 @@ class Account(Base):
     # Kontonummeret fila er eksportert fra. Finnes ikke i Sparebank 1-eksporten,
     # så det utledes fra overføringer mellom kontoene eller settes av brukeren.
     account_number: Mapped[str | None] = mapped_column(String(11))
+    # "bank" for vanlige kontoer, "kredittkort" for kort. Kortkjøp er de reelle
+    # utgiftene; innbetalinger til kortet er overføringer.
+    kind: Mapped[str] = mapped_column(String(20), default="bank", server_default="bank")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+
+    @property
+    def is_card(self) -> bool:
+        return self.kind == "kredittkort"
 
 
 class AppSetting(Base):

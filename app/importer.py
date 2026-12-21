@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .models import Account, ImportBatch, Transaction
-from .sparebank1 import parse_csv
+from .sparebank1 import FORMAT_CARD, parse_file
 
 
 @dataclass
@@ -21,6 +21,7 @@ class ImportResult:
     filename: str = ""
     account_name: str = ""
     new_account: bool = False
+    file_format: str = "konto"
 
 
 def get_or_create_account(session: Session, name: str) -> Account:
@@ -33,17 +34,20 @@ def get_or_create_account(session: Session, name: str) -> Account:
     return account
 
 
-def _new_account(session: Session) -> Account:
+def _new_account(session: Session, kind: str = "bank") -> Account:
     """Lager en ny konto med et midlertidig navn. Navnet endres etterpå under Kontoer."""
     names = set(session.scalars(select(Account.name)))
-    if settings.default_account not in names:
-        name = settings.default_account
+    first, other = (
+        ("Kredittkort", "Kredittkort {n}") if kind == "kredittkort" else (settings.default_account, "Konto {n}")
+    )
+    if first not in names:
+        name = first
     else:
         n = 2
-        while f"Konto {n}" in names:
+        while other.format(n=n) in names:
             n += 1
-        name = f"Konto {n}"
-    account = Account(name=name)
+        name = other.format(n=n)
+    account = Account(name=name, kind=kind)
     session.add(account)
     session.flush()
     return account
@@ -69,10 +73,12 @@ def match_account(session: Session, keys: list[tuple[str, int]]) -> Account | No
     return session.get(Account, counts.most_common(1)[0][0])
 
 
-def choose_account(session: Session, keys: list[tuple[str, int]], target: str) -> tuple[Account, bool]:
+def choose_account(
+    session: Session, keys: list[tuple[str, int]], target: str, kind: str = "bank"
+) -> tuple[Account, bool]:
     """target: "auto", "ny" eller id til en eksisterende konto. Returnerer (konto, ny_konto)."""
     if target == "ny":
-        return _new_account(session), True
+        return _new_account(session, kind), True
     if target.isdigit():
         account = session.get(Account, int(target))
         if account:
@@ -82,7 +88,12 @@ def choose_account(session: Session, keys: list[tuple[str, int]], target: str) -
     matched = match_account(session, keys)
     if matched:
         return matched, False
-    return _new_account(session), True
+    if kind == "kredittkort":
+        # Én kredittkortkonto er det vanlige: bruk den hvis den finnes
+        cards = list(session.scalars(select(Account).where(Account.kind == "kredittkort")))
+        if len(cards) == 1:
+            return cards[0], False
+    return _new_account(session, kind), True
 
 
 def _keys(parsed) -> list[tuple[str, int]]:
@@ -97,11 +108,17 @@ def _keys(parsed) -> list[tuple[str, int]]:
 def import_csv(
     session: Session, data: bytes, filename: str, account_name: str | None = None, target: str = "auto"
 ) -> ImportResult:
-    parsed = parse_csv(data)
+    file_format, parsed = parse_file(data)
+    kind = "kredittkort" if file_format == FORMAT_CARD else "bank"
     if account_name:
         account, is_new = get_or_create_account(session, account_name), False
     else:
-        account, is_new = choose_account(session, _keys(parsed), target)
+        account, is_new = choose_account(session, _keys(parsed), target, kind)
+    if kind == "kredittkort" and not account.is_card:
+        # Kortfil lagt på en konto uten transaksjoner fra før: kontoen er kortet
+        has_tx = session.scalar(select(Transaction.id).where(Transaction.account_id == account.id).limit(1))
+        if has_tx is None:
+            account.kind = "kredittkort"
 
     existing = set(
         session.execute(
@@ -143,5 +160,5 @@ def import_csv(
     batch.rows_skipped = len(parsed) - inserted
     session.commit()
     return ImportResult(
-        batch.id, len(parsed), inserted, batch.rows_skipped, filename, account.name, is_new
+        batch.id, len(parsed), inserted, batch.rows_skipped, filename, account.name, is_new, file_format
     )
