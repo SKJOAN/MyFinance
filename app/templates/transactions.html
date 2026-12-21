@@ -18,7 +18,8 @@
       <td>{{ t.date|dato }}</td>
       <td>{{ t.description }}
         {%- for n in numbers_in(t) %}
-          {% if aliases.get(n) %}<span class="tag" title="{{ n|kontonr }}">{{ aliases[n] }}</span>
+          {% if own.get(n) %}<span class="tag tag-own" title="Overføring mellom egne kontoer ({{ n|kontonr }})">⇄ {{ own[n] }}</span>
+          {% elif aliases.get(n) %}<span class="tag" title="{{ n|kontonr }}">{{ aliases[n] }}</span>
           {% else %}<a class="tag tag-empty" href="/kontonumre#k{{ n }}" title="Gi kontoen et navn">{{ n|kontonr }} · gi navn</a>{% endif %}
         {%- endfor %}</td>
       <td>{{ t.account.name }}</td>

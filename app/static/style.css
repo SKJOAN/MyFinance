@@ -51,3 +51,5 @@ button.small { padding:.2rem .6rem; font-size:.85rem; }
 a.button { display:inline-block; padding:.45rem .8rem; border-radius:6px; background:var(--accent); color:#fff; text-decoration:none; border:1px solid var(--accent); }
 a.button.secondary { background:var(--card); color:var(--accent); }
 .danger-zone { border-color:#f1c4c0; }
+.tag-own { background:#e6f4ea; color:#1a6b37; }
+.small-text { font-size:.8rem; line-height:1.3; }

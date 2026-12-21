@@ -12,6 +12,9 @@
   {% for r in results %}
     <li class="ok">{{ r.filename }}: {{ r.inserted }} nye, {{ r.skipped }} fantes fra før → {{ r.account_name }}{% if r.new_account %} <span class="muted">(ny konto, gi den navn under <a href="/kontonumre">Kontoer</a> når du vil)</span>{% endif %}</li>
   {% endfor %}
+  {% for c in identified or [] %}
+    <li>Kjent igjen: {{ c }}</li>
+  {% endfor %}
   {% for name, msg in errors %}
     <li class="error">{{ name }}: {{ msg }}</li>
   {% endfor %}
@@ -68,7 +71,7 @@
 {% if batches %}
 <h2>Tidligere importer</h2>
 <table>
-  <thead><tr><th>Tidspunkt</th><th>Fil</th><th class="num">Nye</th><th class="num">Hoppet over</th><th>Konto</th><th></th></tr></thead>
+  <thead><tr><th>Tidspunkt</th><th>Fil</th><th class="num">Nye</th><th class="num">Hoppet over</th><th>Kontonummer</th><th>Går igjen mest</th><th>Konto</th><th></th></tr></thead>
   <tbody>
   {% for b in batches %}
     <tr>
@@ -76,6 +79,16 @@
       <td>{{ b.filename }}</td>
       <td class="num">{{ b.rows_inserted }}</td>
       <td class="num">{{ b.rows_skipped }}</td>
+      <td>
+        {% set g = guesses.get(b.id) %}
+        {% if b.account.account_number %}<code>{{ b.account.account_number|kontonr }}</code>
+          {% if g and g.confident and g.number != b.account.account_number %}<div class="warn">Ser ut som {{ g.number|kontonr }}</div>{% endif %}
+        {% elif g and g.number %}<code>{{ g.number|kontonr }}</code> <span class="muted">{{ 'antatt' if g.confident else 'usikkert' }}</span>
+        {% else %}<span class="muted">ukjent</span>{% endif %}
+      </td>
+      <td class="muted small-text">
+        {% for n, c in tops.get(b.id, []) %}{{ own.get(n) or (n|kontonr) }} ({{ c }}){% if not loop.last %}<br>{% endif %}{% endfor %}
+      </td>
       <td>
         <form method="post" action="/import/{{ b.id }}/flytt" class="inline">
           <select name="konto" onchange="this.form.submit()" aria-label="Flytt importen til konto">
@@ -94,6 +107,9 @@
   {% endfor %}
   </tbody>
 </table>
-<p class="muted">Velg en annen konto i lista for å flytte alle transaksjonene fra en import dit.</p>
+<p class="muted">Velg en annen konto i lista for å flytte alle transaksjonene fra en import dit. «Kontonummer» finnes ved å matche overføringer: et beløp som går ut med «Til:&lt;kontonummer&gt;» i én fil og kommer inn samme dag i en annen fil, viser at den andre fila er den kontoen.</p>
+<form method="post" action="/import/fordel" data-confirm="Flytte importene til kontoen for kontonummeret de er gjenkjent som?">
+  <button type="submit" class="secondary">Fordel importer på kontonumre</button>
+</form>
 {% endif %}
 {% endblock %}

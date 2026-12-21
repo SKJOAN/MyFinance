@@ -27,6 +27,9 @@ class Account(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True)
+    # Kontonummeret fila er eksportert fra. Finnes ikke i Sparebank 1-eksporten,
+    # så det utledes fra overføringer mellom kontoene eller settes av brukeren.
+    account_number: Mapped[str | None] = mapped_column(String(11))
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
 
 

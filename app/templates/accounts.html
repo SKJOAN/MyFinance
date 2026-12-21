@@ -9,13 +9,20 @@
 <form method="post" action="/kontonumre">
 {% if own_accounts %}
 <h2>Dine kontoer</h2>
-<p>Kontoene du har importert transaksjoner til.</p>
+<p>Kontoene du har importert transaksjoner til. Alle transaksjonene i en import hører til kontoen den ligger på. Kontonummeret brukes til å kjenne igjen overføringer mellom kontoene dine.</p>
 <table>
-  <thead><tr><th>Navn</th><th></th></tr></thead>
+  <thead><tr><th>Navn</th><th>Kontonummer</th><th></th></tr></thead>
   <tbody>
   {% for a in own_accounts %}
     <tr>
       <td><input name="konto_{{ a.id }}" value="{{ a.name }}" maxlength="100" required aria-label="Navn på konto"></td>
+      <td>
+        <input name="nummer_{{ a.id }}" value="{{ a.account_number|kontonr if a.account_number else '' }}" placeholder="1234.56.78901" aria-label="Kontonummer for {{ a.name }}">
+        {% set g = account_guesses.get(a.id) %}
+        {% if not a.account_number and g and g.number %}
+          <div class="muted">Forslag: {{ g.number|kontonr }} ({{ g.votes }} overføringer passer{% if not g.confident %}, usikkert{% endif %})</div>
+        {% endif %}
+      </td>
       <td class="num"><button type="submit" class="danger small" form="slett-konto-{{ a.id }}">Slett konto</button></td>
     </tr>
   {% endfor %}
@@ -34,7 +41,8 @@
     {% for u in usage %}
       <tr id="k{{ u.number }}">
         <td><code>{{ u.formatted }}</code></td>
-        <td><input name="navn_{{ u.number }}" value="{{ u.name }}" placeholder="Gi kontoen et navn" maxlength="100" aria-label="Navn for {{ u.formatted }}"></td>
+        <td>{% if own.get(u.number) %}<span class="tag tag-own">⇄ {{ own[u.number] }}</span> <span class="muted">egen konto</span>
+            {% else %}<input name="navn_{{ u.number }}" value="{{ u.name }}" placeholder="Gi kontoen et navn" maxlength="100" aria-label="Navn for {{ u.formatted }}">{% endif %}</td>
         <td class="num">{% if u.count %}<a href="/transaksjoner?q={{ u.number }}">{{ u.count }}</a>{% else %}0{% endif %}</td>
         <td class="num {{ 'pos' if u.total >= 0 else 'neg' }}">{{ u.total|nok }}</td>
         <td>{{ u.last_date|dato }}</td>
