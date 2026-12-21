@@ -12,6 +12,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import String, case, func, or_, select, text
 from sqlalchemy.orm import Session
 
+from . import accounts
 from .ai import PROVIDERS, AIError, build_provider, load_ai_config, save_ai_config
 from .config import settings
 from .db import get_session, init_db
@@ -42,6 +43,8 @@ def nok(value) -> str:
 
 
 templates.env.filters["nok"] = nok
+templates.env.filters["kontonr"] = accounts.format_number
+templates.env.globals["numbers_in"] = accounts.numbers_in
 templates.env.filters["dato"] = lambda d: d.strftime("%d.%m.%Y") if d else ""
 
 
@@ -105,6 +108,7 @@ async def import_upload(
             ctx["result"] = import_csv(
                 session, data, file.filename or "ukjent.csv", account or settings.default_account
             )
+            ctx["unnamed"] = sum(1 for u in accounts.account_usage(session) if not u.name)
         except CsvFormatError as exc:
             session.rollback()
             ctx["error"] = str(exc)
@@ -130,7 +134,15 @@ def transactions(
     stmt = select(Transaction)
     if q:
         like = f"%{q}%"
-        stmt = stmt.where(or_(Transaction.description.ilike(like), Transaction.to_account.ilike(like)))
+        conditions = [Transaction.description.ilike(like), Transaction.to_account.ilike(like)]
+        # Søk på navn gitt til et kontonummer treffer også transaksjoner med det nummeret
+        numbers = accounts.numbers_matching_name(session, q)
+        if accounts.normalize(q):
+            numbers.append(accounts.normalize(q))
+        for number in numbers:
+            conditions += [Transaction.to_account == number, Transaction.from_account == number]
+            conditions += [Transaction.description.contains(v) for v in accounts.description_variants(number)]
+        stmt = stmt.where(or_(*conditions))
     if fra:
         stmt = stmt.where(Transaction.date >= fra)
     if til:
@@ -149,6 +161,7 @@ def transactions(
         "transactions.html",
         {
             "rows": rows,
+            "aliases": accounts.load_aliases(session),
             "q": q,
             "fra": fra,
             "til": til,
@@ -164,6 +177,23 @@ def transactions(
 def health(session: Session = Depends(get_session)):
     session.execute(text("SELECT 1"))
     return {"status": "ok"}
+
+
+# ---------- Kontonumre ----------
+
+@app.get("/kontonumre", response_class=HTMLResponse)
+def account_numbers(request: Request, session: Session = Depends(get_session)):
+    return templates.TemplateResponse(request, "accounts.html", {"usage": accounts.account_usage(session)})
+
+
+@app.post("/kontonumre", response_class=HTMLResponse)
+async def account_numbers_save(request: Request, session: Session = Depends(get_session)):
+    form = await request.form()
+    names = {k.removeprefix("navn_"): str(v) for k, v in form.items() if k.startswith("navn_")}
+    accounts.save_aliases(session, names)
+    return templates.TemplateResponse(
+        request, "accounts.html", {"usage": accounts.account_usage(session), "saved": True}
+    )
 
 
 # ---------- AI-innstillinger ----------

@@ -32,3 +32,7 @@ button { background:var(--accent); color:#fff; border-color:var(--accent); curso
 .row { display:flex; gap:.6rem; flex-wrap:wrap; }
 button.secondary { background:var(--card); color:var(--accent); }
 .check { flex-direction:row; align-items:center; gap:.4rem; }
+.tag { display:inline-block; margin-left:.4rem; padding:0 .45rem; border-radius:999px; background:#e8effb; color:#1b4fa8; font-size:.8rem; text-decoration:none; }
+.tag-empty { background:#f1f2f4; color:var(--muted); }
+.tag-empty:hover { color:var(--accent); }
+tr:target { background:#fff7e0; }

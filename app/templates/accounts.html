@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Kontonumre – MyFinance{% endblock %}
+{% block content %}
+<h1>Kontonumre</h1>
+<p>Kontonumre som finnes i transaksjonene dine. Gi dem navn, f.eks. «Sparekonto» eller «Felleskonto», så vises navnet i transaksjonslisten og du kan søke på det.</p>
+
+{% if saved %}<p class="ok">Navnene er lagret.</p>{% endif %}
+
+{% if not usage %}
+  <p class="notice">Fant ingen kontonumre ennå. <a href="/import">Importer transaksjoner</a> først.</p>
+{% else %}
+<form method="post" action="/kontonumre">
+  <table>
+    <thead><tr><th>Kontonummer</th><th>Navn</th><th class="num">Transaksjoner</th><th class="num">Sum</th><th>Sist brukt</th></tr></thead>
+    <tbody>
+    {% for u in usage %}
+      <tr id="k{{ u.number }}">
+        <td><code>{{ u.formatted }}</code></td>
+        <td><input name="navn_{{ u.number }}" value="{{ u.name }}" placeholder="Gi kontoen et navn" maxlength="100" aria-label="Navn for {{ u.formatted }}"></td>
+        <td class="num">{% if u.count %}<a href="/transaksjoner?q={{ u.number }}">{{ u.count }}</a>{% else %}0{% endif %}</td>
+        <td class="num {{ 'pos' if u.total >= 0 else 'neg' }}">{{ u.total|nok }}</td>
+        <td>{{ u.last_date|dato }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted">La feltet stå tomt for å fjerne et navn.</p>
+  <button type="submit">Lagre navn</button>
+</form>
+{% endif %}
+{% endblock %}
