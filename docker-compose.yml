@@ -1,0 +1,69 @@
+services:
+  app:
+    # Ferdigbygd image fra GitHub (se .github/workflows/ci.yml).
+    # IMAGE_TAG=latest følger main, IMAGE_TAG=dev følger develop.
+    # Finnes ikke imaget, bygges det lokalt fra kildekoden.
+    image: ${IMAGE:-ghcr.io/skjoan/myfinance}:${IMAGE_TAG:-latest}
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-myfinance}:${POSTGRES_PASSWORD:?Sett POSTGRES_PASSWORD i .env}@db:5432/${POSTGRES_DB:-myfinance}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      DEFAULT_ACCOUNT: ${DEFAULT_ACCOUNT:-Brukskonto}
+      TZ: Europe/Oslo
+    extra_hosts:
+      # Gjør Ollama på Docker-verten tilgjengelig som host.docker.internal
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-myfinance}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Sett POSTGRES_PASSWORD i .env}
+      POSTGRES_DB: ${POSTGRES_DB:-myfinance}
+      TZ: Europe/Oslo
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Valgfri: henter nytt image automatisk når GitHub har bygd en ny versjon.
+  # Slås på med  --profile autoupdate  (se README).
+  updater:
+    image: docker:cli
+    profiles: [autoupdate]
+    restart: unless-stopped
+    working_dir: ${PWD}
+    environment:
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-myfinance}
+      ENV_FILE: ${ENV_FILE:-.env}
+      INTERVAL: ${UPDATE_INTERVAL:-60}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${PWD}:${PWD}:ro
+      # Innlogging mot ghcr.io (kreves når repoet er privat)
+      - ${DOCKER_CONFIG_FILE:-~/.docker/config.json}:/root/.docker/config.json:ro
+    command:
+      - sh
+      - -c
+      - |
+        while true; do
+          if docker compose --env-file "$$ENV_FILE" pull -q app; then
+            docker compose --env-file "$$ENV_FILE" up -d --no-build app
+          fi
+          docker image prune -f --filter "label=org.opencontainers.image.source" >/dev/null
+          sleep "$$INTERVAL"
+        done
+
+volumes:
+  db-data:

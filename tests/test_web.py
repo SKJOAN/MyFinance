@@ -1,0 +1,55 @@
+from fastapi.testclient import TestClient
+
+from app.db import get_session
+from app.main import app
+
+
+def make_client(session):
+    app.dependency_overrides[get_session] = lambda: session
+    return TestClient(app)
+
+
+def test_upload_and_list(session, sample_csv):
+    client = make_client(session)
+    r = client.post("/import", data={"account": "Brukskonto"}, files={"file": ("x.csv", sample_csv, "text/csv")})
+    assert r.status_code == 200
+    assert "8 nye transaksjoner" in r.text
+    r = client.get("/transaksjoner?q=matbutikk")
+    assert r.status_code == 200
+    assert "2 transaksjoner" in r.text
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "2026-11" in r.text
+
+
+def test_upload_bad_file(session):
+    client = make_client(session)
+    r = client.post("/import", data={"account": "Brukskonto"}, files={"file": ("x.csv", b"foo;bar\n1;2\n", "text/csv")})
+    assert r.status_code == 400
+    assert "Uventede kolonner" in r.text
+
+
+def test_settings_page_saves_and_keeps_key(session, monkeypatch):
+    from app.ai import load_ai_config
+
+    client = make_client(session)
+    r = client.get("/innstillinger")
+    assert r.status_code == 200
+    r = client.post("/innstillinger", data={"provider": "anthropic", "model": "claude-x", "anthropic_api_key": "sk-ant-123456789"})
+    assert r.status_code == 200
+    assert "…6789" in r.text
+    # Tomt felt beholder nøkkelen
+    client.post("/innstillinger", data={"provider": "anthropic", "model": "claude-y"})
+    cfg = load_ai_config(session)
+    assert cfg.anthropic_api_key == "sk-ant-123456789" and cfg.model == "claude-y"
+    # Sletting
+    client.post("/innstillinger", data={"provider": "ollama", "model": "m", "slett_nokler": "anthropic"})
+    assert load_ai_config(session).anthropic_api_key == ""
+
+
+def test_dashboard_chart_data(session, sample_csv):
+    client = make_client(session)
+    client.post("/import", data={"account": "Brukskonto"}, files={"file": ("x.csv", sample_csv, "text/csv")})
+    r = client.get("/")
+    assert 'id="monthChart"' in r.text
+    assert '"month": "2026-11"' in r.text

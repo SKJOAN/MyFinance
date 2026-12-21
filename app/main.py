@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import String, case, func, or_, select, text
+from sqlalchemy.orm import Session
+
+from .ai import PROVIDERS, AIError, build_provider, load_ai_config, save_ai_config
+from .config import settings
+from .db import get_session, init_db
+from .importer import import_csv
+from .models import Account, ImportBatch, Transaction
+from .sparebank1 import CsvFormatError
+
+BASE_DIR = Path(__file__).parent
+PAGE_SIZE = 100
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="MyFinance", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+templates = Jinja2Templates(directory=BASE_DIR / "templates")
+
+
+def nok(value) -> str:
+    if value is None:
+        return ""
+    s = f"{Decimal(value):,.2f}"
+    return s.replace(",", " ").replace(".", ",")
+
+
+templates.env.filters["nok"] = nok
+templates.env.filters["dato"] = lambda d: d.strftime("%d.%m.%Y") if d else ""
+
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard(request: Request, session: Session = Depends(get_session)):
+    month = func.substr(func.cast(Transaction.date, String), 1, 7)
+    rows = session.execute(
+        select(
+            month.label("month"),
+            func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)).label("inn"),
+            func.sum(case((Transaction.amount < 0, Transaction.amount), else_=0)).label("ut"),
+            func.count().label("antall"),
+        )
+        .group_by("month")
+        .order_by(month.desc())
+        .limit(24)
+    ).all()
+    stats = session.execute(
+        select(func.count(), func.min(Transaction.date), func.max(Transaction.date))
+    ).one()
+    chart = [
+        {"month": r.month, "inn": float(r.inn or 0), "ut": float(-(r.ut or 0)), "antall": r.antall}
+        for r in reversed(rows)
+    ]
+    config = load_ai_config(session)
+    return templates.TemplateResponse(
+        request,
+        "dashboard.html",
+        {
+            "months": rows,
+            "chart": chart,
+            "count": stats[0],
+            "first": stats[1],
+            "last": stats[2],
+            "ai": config,
+            "ai_label": PROVIDERS[config.provider].label if config.provider in PROVIDERS else config.provider,
+        },
+    )
+
+
+@app.get("/import", response_class=HTMLResponse)
+def import_page(request: Request, session: Session = Depends(get_session)):
+    return templates.TemplateResponse(request, "import.html", _import_context(session))
+
+
+@app.post("/import", response_class=HTMLResponse)
+async def import_upload(
+    request: Request,
+    file: UploadFile = File(...),
+    account: str = Form(""),
+    session: Session = Depends(get_session),
+):
+    ctx = {}
+    data = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
+    if len(data) > settings.max_upload_mb * 1024 * 1024:
+        ctx["error"] = f"Filen er større enn {settings.max_upload_mb} MB."
+    elif not data:
+        ctx["error"] = "Ingen fil valgt."
+    else:
+        try:
+            ctx["result"] = import_csv(
+                session, data, file.filename or "ukjent.csv", account or settings.default_account
+            )
+        except CsvFormatError as exc:
+            session.rollback()
+            ctx["error"] = str(exc)
+    ctx.update(_import_context(session))
+    return templates.TemplateResponse(request, "import.html", ctx, status_code=400 if "error" in ctx else 200)
+
+
+def _import_context(session: Session) -> dict:
+    batches = session.scalars(select(ImportBatch).order_by(ImportBatch.id.desc()).limit(20)).all()
+    accounts = session.scalars(select(Account.name).order_by(Account.name)).all()
+    return {"batches": batches, "accounts": accounts, "default_account": settings.default_account}
+
+
+@app.get("/transaksjoner", response_class=HTMLResponse)
+def transactions(
+    request: Request,
+    q: str = "",
+    fra: date | None = None,
+    til: date | None = None,
+    side: int = 1,
+    session: Session = Depends(get_session),
+):
+    stmt = select(Transaction)
+    if q:
+        like = f"%{q}%"
+        stmt = stmt.where(or_(Transaction.description.ilike(like), Transaction.to_account.ilike(like)))
+    if fra:
+        stmt = stmt.where(Transaction.date >= fra)
+    if til:
+        stmt = stmt.where(Transaction.date <= til)
+
+    sub = stmt.subquery()
+    total, total_sum = session.execute(select(func.count(), func.sum(sub.c.amount))).one()
+    side = max(side, 1)
+    rows = session.scalars(
+        stmt.order_by(Transaction.date.desc(), Transaction.id.desc())
+        .offset((side - 1) * PAGE_SIZE)
+        .limit(PAGE_SIZE)
+    ).all()
+    return templates.TemplateResponse(
+        request,
+        "transactions.html",
+        {
+            "rows": rows,
+            "q": q,
+            "fra": fra,
+            "til": til,
+            "side": side,
+            "total": total,
+            "total_sum": total_sum,
+            "pages": max(1, -(-total // PAGE_SIZE)),
+        },
+    )
+
+
+@app.get("/api/health")
+def health(session: Session = Depends(get_session)):
+    session.execute(text("SELECT 1"))
+    return {"status": "ok"}
+
+
+# ---------- AI-innstillinger ----------
+
+def _mask(key: str) -> str:
+    return f"…{key[-4:]}" if len(key) > 8 else ("lagret" if key else "")
+
+
+def _settings_context(session: Session, provider: str | None = None, **extra) -> dict:
+    config = load_ai_config(session)
+    selected = provider if provider in PROVIDERS else config.provider
+    models: list[str] = []
+    models_error = None
+    try:
+        models = build_provider(config, selected).list_models()
+    except AIError as exc:
+        models_error = str(exc)
+    return {
+        "config": config,
+        "providers": PROVIDERS,
+        "selected": selected,
+        "models": models,
+        "models_error": models_error,
+        "masked": {k: _mask(config.api_key_for(k)) for k in ("anthropic", "openai", "gemini")},
+        **extra,
+    }
+
+
+@app.get("/innstillinger", response_class=HTMLResponse)
+def settings_page(request: Request, leverandor: str | None = None, session: Session = Depends(get_session)):
+    return templates.TemplateResponse(request, "settings.html", _settings_context(session, leverandor))
+
+
+@app.post("/innstillinger", response_class=HTMLResponse)
+def settings_save(
+    request: Request,
+    provider: str = Form(...),
+    model: str = Form(""),
+    ollama_url: str = Form(""),
+    anthropic_api_key: str = Form(""),
+    openai_api_key: str = Form(""),
+    gemini_api_key: str = Form(""),
+    slett_nokler: list[str] = Form([]),
+    handling: str = Form("lagre"),
+    session: Session = Depends(get_session),
+):
+    if provider not in PROVIDERS:
+        return templates.TemplateResponse(
+            request, "settings.html", _settings_context(session, error="Ukjent leverandør."), status_code=400
+        )
+    config = load_ai_config(session)
+    previous_provider = config.provider
+    config.provider = provider
+    config.model = model.strip()
+    if ollama_url.strip():
+        config.ollama_url = ollama_url.strip().rstrip("/")
+    # Tomt nøkkelfelt betyr "behold eksisterende nøkkel".
+    for name, value in (
+        ("anthropic", anthropic_api_key),
+        ("openai", openai_api_key),
+        ("gemini", gemini_api_key),
+    ):
+        if value.strip():
+            setattr(config, f"{name}_api_key", value.strip())
+        if name in slett_nokler:
+            setattr(config, f"{name}_api_key", "")
+    if provider != previous_provider and handling == "hent":
+        config.model = ""
+    save_ai_config(session, config)
+
+    extra: dict = {"saved": True}
+    if handling == "test":
+        try:
+            answer = build_provider(config).complete(
+                "Svar kun med ordet OK.", system="Du er en assistent i en norsk budsjettapp."
+            )
+            extra["test_ok"] = answer.strip()[:200] or "(tomt svar)"
+        except AIError as exc:
+            extra["test_error"] = str(exc)
+    return templates.TemplateResponse(request, "settings.html", _settings_context(session, **extra))
+
+
+@app.get("/api/ai/status")
+def ai_status(session: Session = Depends(get_session)):
+    config = load_ai_config(session)
+    result = {"provider": config.provider, "model": config.model or None, "reachable": False, "error": None}
+    try:
+        models = build_provider(config).list_models()
+        result["reachable"] = True
+        result["model_available"] = bool(config.model) and config.model in models
+    except AIError as exc:
+        result["error"] = str(exc)
+    return JSONResponse(result)

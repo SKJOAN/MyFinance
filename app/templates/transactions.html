@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Transaksjoner – MyFinance{% endblock %}
+{% block content %}
+<h1>Transaksjoner</h1>
+<form method="get" class="filters">
+  <input name="q" value="{{ q }}" placeholder="Søk i omtale">
+  <label>Fra <input type="date" name="fra" value="{{ fra or '' }}"></label>
+  <label>Til <input type="date" name="til" value="{{ til or '' }}"></label>
+  <button type="submit">Filtrer</button>
+  {% if q or fra or til %}<a href="/transaksjoner">Nullstill</a>{% endif %}
+</form>
+<p>{{ total }} transaksjoner, sum <span class="{{ 'pos' if (total_sum or 0) >= 0 else 'neg' }}">{{ (total_sum or 0)|nok }} kr</span></p>
+<table>
+  <thead><tr><th>Dato</th><th>Omtale</th><th>Konto</th><th>Kategori</th><th class="num">Beløp</th></tr></thead>
+  <tbody>
+  {% for t in rows %}
+    <tr>
+      <td>{{ t.date|dato }}</td>
+      <td>{{ t.description }}{% if t.to_account %} <span class="muted">→ {{ t.to_account }}</span>{% endif %}{% if not t.interest_date %} <span class="muted">(ikke bokført)</span>{% endif %}</td>
+      <td>{{ t.account.name }}</td>
+      <td class="muted">{{ t.category.name if t.category else '–' }}</td>
+      <td class="num {{ 'pos' if t.amount >= 0 else 'neg' }}">{{ t.amount|nok }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if pages > 1 %}
+<nav class="pager">
+  {% set qs = '&q=' ~ q|urlencode ~ '&fra=' ~ (fra or '') ~ '&til=' ~ (til or '') %}
+  {% if side > 1 %}<a href="?side={{ side - 1 }}{{ qs }}">← Forrige</a>{% endif %}
+  <span>Side {{ side }} av {{ pages }}</span>
+  {% if side < pages %}<a href="?side={{ side + 1 }}{{ qs }}">Neste →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

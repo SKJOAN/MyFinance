@@ -1,0 +1,95 @@
+"""Datamodell.
+
+Category og feltene category_id/category_source på Transaction er grunnlaget for
+AI-kategorisering i steg 2. De fylles ikke ut ennå.
+"""
+import datetime as dt
+from decimal import Decimal
+
+from sqlalchemy import (
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+
+class Account(Base):
+    __tablename__ = "accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class AppSetting(Base):
+    """Enkle nøkkel/verdi-innstillinger som redigeres i appen (f.eks. AI-oppsett)."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[str | None] = mapped_column(Text)
+
+
+class Category(Base):
+    __tablename__ = "categories"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"))
+    # "ai" eller "manual"
+    created_by: Mapped[str] = mapped_column(String(20), default="manual")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class ImportBatch(Base):
+    __tablename__ = "import_batches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    filename: Mapped[str] = mapped_column(String(255))
+    imported_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+    rows_total: Mapped[int] = mapped_column(Integer, default=0)
+    rows_inserted: Mapped[int] = mapped_column(Integer, default=0)
+    rows_skipped: Mapped[int] = mapped_column(Integer, default=0)
+
+    account: Mapped[Account] = relationship()
+
+
+class Transaction(Base):
+    __tablename__ = "transactions"
+    __table_args__ = (
+        # Samme transaksjon kan forekomme flere ganger samme dag (f.eks. to like
+        # overføringer). "occurrence" nummererer like rader innen én fil, slik at
+        # ekte duplikater beholdes mens overlappende eksporter ikke dobbeltføres.
+        UniqueConstraint("account_id", "dedupe_key", "occurrence", name="uq_tx_dedupe"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    import_batch_id: Mapped[int | None] = mapped_column(ForeignKey("import_batches.id"))
+    date: Mapped[dt.date] = mapped_column(Date, index=True)
+    interest_date: Mapped[dt.date | None] = mapped_column(Date)
+    description: Mapped[str] = mapped_column(String(500))
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    to_account: Mapped[str | None] = mapped_column(String(50))
+    from_account: Mapped[str | None] = mapped_column(String(50))
+    dedupe_key: Mapped[str] = mapped_column(String(64))
+    occurrence: Mapped[int] = mapped_column(Integer, default=1)
+
+    # Steg 2: AI-kategorisering
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), index=True)
+    category_source: Mapped[str | None] = mapped_column(String(20))  # "ai" / "manual"
+
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+
+    account: Mapped[Account] = relationship()
+    category: Mapped[Category | None] = relationship()
