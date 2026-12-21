@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Mulige duplikater – MyFinance{% endblock %}
+{% block content %}
+<h1>Mulige duplikater</h1>
+<p>Poster som er helt like hoppes alltid over ved import. Her er poster som er <em>nesten</em> like: samme konto og beløp, høyst {{ window }} dagers avstand, lik eller nesten lik tekst, og fra forskjellige importer. Det skjer typisk når banken endrer dato eller tekst på et kjøp mellom to eksporter. To like kjøp i samme fil regnes som ekte og vises ikke her.</p>
+<p class="muted">Den foreslåtte posten slettes, og importen husker den, så den ikke kommer tilbake om du laster opp samme fil igjen. Vi beholder den bokførte versjonen (med rentedato), ellers den sist importerte.</p>
+
+{% if overlaps %}
+<h2>Samme fil på flere kontoer</h2>
+<p>Disse importene har mange poster som finnes helt like på en annen konto. Flytt importen dit, så fjernes postene som allerede finnes.</p>
+<table>
+  <thead><tr><th>Fil</th><th>Ligger på</th><th class="num">Like poster</th><th></th></tr></thead>
+  <tbody>
+  {% for o in overlaps %}
+    <tr>
+      <td>{{ o.batch.filename }}</td>
+      <td>{{ o.batch.account.name }}</td>
+      <td class="num">{{ o.hits }} av {{ o.batch.rows_inserted }} finnes på {{ o.other_account_name }}</td>
+      <td class="num">
+        <form method="post" action="/import/{{ o.batch.id }}/flytt" style="display:inline">
+          <input type="hidden" name="konto" value="{{ o.other_account_id }}">
+          <button type="submit" class="small">Flytt til {{ o.other_account_name }}</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<h2>Nesten like poster</h2>
+{% endif %}
+
+{% if not pairs %}
+  <p class="notice">Ingen mulige duplikater funnet.</p>
+{% else %}
+  <form method="post" action="/duplikater/slett-alle" data-confirm="Slette {{ pairs|length }} foreslåtte duplikater?">
+    <p><button type="submit" class="danger">Slett alle {{ pairs|length }} foreslåtte</button></p>
+  </form>
+  <table>
+    <thead><tr><th>Konto</th><th>Beholdes</th><th>Foreslås slettet</th><th class="num">Beløp</th><th></th></tr></thead>
+    <tbody>
+    {% for p in pairs %}
+      <tr>
+        <td>{{ p.keep.account.name }}</td>
+        <td>{{ p.keep.date.strftime("%d.%m.%Y") }} {{ p.keep.description }}</td>
+        <td>{{ p.extra.date.strftime("%d.%m.%Y") }} {{ p.extra.description }}</td>
+        <td class="num">{{ p.keep.amount|kr }}</td>
+        <td class="num">
+          <form method="post" action="/duplikater/slett" style="display:inline">
+            <input type="hidden" name="slett" value="{{ p.extra.id }}">
+            <button type="submit" class="danger small">Slett</button>
+          </form>
+          <form method="post" action="/duplikater/behold" style="display:inline">
+            <input type="hidden" name="a" value="{{ p.keep.id }}">
+            <input type="hidden" name="b" value="{{ p.extra.id }}">
+            <button type="submit" class="secondary small">Behold begge</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endif %}
+{% endblock %}
