@@ -10,6 +10,7 @@ AI-en lager kategoriene selv. Brukeren kan rette kategorien til en mottaker elle
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -21,6 +22,8 @@ from sqlalchemy.orm import Session
 
 from .ai import AIError, AIProvider
 from .models import Budget, Category, CategoryRule, Transaction
+
+log = logging.getLogger("myfinance.ai")
 
 KINDS = {
     "inntekt": "Inntekt",
@@ -286,7 +289,10 @@ der "kategorier" lister alle kategoriene du bruker, og "mottakere" gir kategorie
 
 def parse_json(text: str) -> dict:
     """Henter ut JSON-objektet fra et svar, også om modellen har lagt tekst eller ``` rundt."""
-    text = text.strip()
+    raw = text or ""
+    # Modeller som «tenker høyt» (f.eks. qwen3, deepseek-r1) legger tankene i <think>
+    text = re.sub(r"<think>.*?(</think>|$)", "", raw, flags=re.S | re.I).strip()
+    snippet = " ".join(raw.split())[:200] or "(tomt svar)"
     try:
         data = json.loads(text)
         if isinstance(data, dict):
@@ -295,11 +301,11 @@ def parse_json(text: str) -> dict:
         pass
     start, end = text.find("{"), text.rfind("}")
     if start == -1 or end <= start:
-        raise AIError("AI-svaret var ikke JSON.")
+        raise AIError(f"AI-svaret var ikke JSON. Svaret begynte slik: {snippet}")
     try:
         data = json.loads(text[start:end + 1])
     except json.JSONDecodeError as exc:
-        raise AIError(f"AI-svaret var ikke gyldig JSON: {exc}") from exc
+        raise AIError(f"AI-svaret var ikke gyldig JSON ({exc}). Svaret begynte slik: {snippet}") from exc
     if not isinstance(data, dict):
         raise AIError("AI-svaret var ikke et JSON-objekt.")
     return data
@@ -308,7 +314,15 @@ def parse_json(text: str) -> dict:
 def categorize_batch(session: Session, provider: AIProvider, batch: list[Merchant]) -> int:
     """Spør AI-en om én bunke mottakere og lagrer reglene. Returnerer antall mottakere med kategori."""
     categories = list(session.scalars(select(Category).order_by(Category.name)))
-    answer = provider.complete(build_prompt(categories, batch), system=SYSTEM_PROMPT, json=True)
+    prompt = build_prompt(categories, batch)
+    try:
+        answer = provider.complete(prompt, system=SYSTEM_PROMPT, json=True)
+    except AIError as exc:
+        # Noen modeller støtter ikke JSON-modus. Prøv da én gang uten.
+        if "HTTP 400" not in str(exc):
+            raise
+        log.warning("JSON-modus avvist (%s), prøver uten", exc)
+        answer = provider.complete(prompt, system=SYSTEM_PROMPT)
     data = parse_json(answer)
     kinds = {}
     for c in data.get("kategorier") or []:
@@ -347,24 +361,45 @@ def categorize_all(session: Session, provider: AIProvider, progress: Progress | 
     merchants = pending_merchants(session)
     total = len(merchants)
     done, failed, errors = 0, 0, []
-    for start in range(0, total, batch_size):
-        batch = merchants[start:start + batch_size]
+    queue = [merchants[i:i + batch_size] for i in range(0, total, batch_size)]
+    handled = 0
+    # Feil som ikke blir bedre av å prøve igjen
+    fatal = ("kontakt", "API-nøkkel", "Ingen modell", "HTTP 400", "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 429")
+    while queue:
+        batch = queue.pop(0)
         if progress:
-            progress(start, total, f"Spør AI-en om mottaker {start + 1}–{start + len(batch)} av {total}")
+            progress(handled, total, f"Spør AI-en om mottaker {handled + 1}–{handled + len(batch)} av {total}")
         try:
             done += categorize_batch(session, provider, batch)
+            handled += len(batch)
         except AIError as exc:
             session.rollback()
+            msg = str(exc)
+            log.warning("AI-kategorisering feilet for %d mottakere: %s", len(batch), msg)
+            too_slow = "tidsavbrudd" in msg and len(batch) <= 5
+            if too_slow or any(word in msg for word in fatal):
+                errors.append(msg)
+                failed += len(batch) + sum(len(b) for b in queue)
+                break
+            if len(batch) > 4:
+                # For lange svar, tidsavbrudd eller rotete JSON: prøv igjen med mindre bunker
+                half = len(batch) // 2
+                queue[:0] = [batch[:half], batch[half:]]
+                if progress:
+                    progress(handled, total, "Svaret feilet, prøver igjen med færre mottakere om gangen")
+                continue
+            errors.append(msg)
             failed += len(batch)
-            errors.append(str(exc))
-            # Får vi ikke kontakt i det hele tatt, er det ingen vits å fortsette
-            fatal = ("kontakt", "API-nøkkel", "Ingen modell", "HTTP 401", "HTTP 403", "HTTP 404")
-            if not done and any(word in str(exc) for word in fatal):
+            handled += len(batch)
+            if not done and len(errors) >= 3:
+                failed += sum(len(b) for b in queue)
                 break
         apply_rules(session)
     if progress:
         progress(total, total, "Ferdig")
-    return {"merchants": total, "done": done, "failed": failed, "errors": errors[:3]}
+    if errors:
+        log.warning("AI-kategorisering: %d av %d mottakere fikk kategori. Feil: %s", done, total, errors[0])
+    return {"merchants": total, "done": done, "failed": failed, "errors": list(dict.fromkeys(errors))[:3]}
 
 
 def summary(session: Session) -> dict:

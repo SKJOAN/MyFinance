@@ -86,3 +86,6 @@ tr.transfer td { color:var(--muted); }
 .src { color:var(--muted); font-size:.85rem; }
 .inline-check { display:inline-flex; margin-left:.5rem; }
 button:disabled { opacity:.5; cursor:default; }
+.error-box { background:#fdecea; border:1px solid #f1c4c0; border-radius:8px; padding:.8rem 1rem; margin:.8rem 0; }
+.error-box strong { color:var(--neg); }
+.error-box ul { margin:.3rem 0; padding-left:1.2rem; }

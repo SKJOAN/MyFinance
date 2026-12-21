@@ -497,10 +497,18 @@ def settings_save(
     extra: dict = {"saved": True}
     if handling == "test":
         try:
+            import time
+
+            from .categorize import parse_json
+
+            started = time.monotonic()
+            # Samme vei som kategoriseringen bruker: JSON-svar
             answer = build_provider(config).complete(
-                "Svar kun med ordet OK.", system="Du er en assistent i en norsk budsjettapp."
+                'Svar med JSON på formen {"svar": "OK"}.', system="Du er en assistent i en norsk budsjettapp.", json=True
             )
-            extra["test_ok"] = answer.strip()[:200] or "(tomt svar)"
+            seconds = time.monotonic() - started
+            data = parse_json(answer)
+            extra["test_ok"] = f"{str(data.get('svar', answer.strip()))[:200]} (svarte på {seconds:.0f} sekunder, JSON virker)"
         except AIError as exc:
             extra["test_error"] = str(exc)
     return templates.TemplateResponse(request, "settings.html", _settings_context(session, **extra))

@@ -88,9 +88,55 @@ def test_failing_ai_stops_without_crash(session):
         def complete(self, *a, **k):
             raise AIError("Får ikke kontakt med Ollama")
 
-    result = categorize.categorize_all(session, Down(), batch_size=2)
-    assert result["done"] == 0 and result["errors"]
-    assert result["failed"] == 2  # stoppet etter første bunke
+    down = Down()
+    result = categorize.categorize_all(session, down, batch_size=2)
+    assert result["done"] == 0 and "kontakt" in result["errors"][0]
+    assert result["failed"] == result["merchants"] and down.calls == 0  # stoppet etter første bunke
+
+
+def test_bad_answers_are_retried_in_smaller_batches(session):
+    build_household(session, months=2)
+
+    class Flaky(FakeAI):
+        def complete(self, prompt, system=None, **k):
+            self.calls += 1
+            if prompt.count(" mottaker ") > 4:
+                return "Beklager, det ble for mye"  # store bunker feiler
+            return "<think>{tenker}</think>" + super().complete(prompt, system, **k)
+
+    flaky = Flaky()
+    result = categorize.categorize_all(session, flaky, batch_size=20)
+    assert result["done"] == result["merchants"] and result["failed"] == 0
+
+
+def test_garbage_answers_give_readable_error(session):
+    build_household(session, months=2)
+
+    class Garbage(FakeAI):
+        def complete(self, *a, **k):
+            return "Jeg vet ikke"
+
+    result = categorize.categorize_all(session, Garbage(), batch_size=3)
+    assert result["done"] == 0
+    assert "ikke JSON" in result["errors"][0] and "Jeg vet ikke" in result["errors"][0]
+
+
+def test_timeout_message():
+    import httpx
+
+    from app.ai import AIConfig, build_provider
+
+    def handler(req):
+        raise httpx.ReadTimeout("timed out", request=req)
+
+    p = build_provider(AIConfig(provider="ollama", model="m", ollama_url="http://ollama:11434"),
+                       client=httpx.Client(transport=httpx.MockTransport(handler)))
+    try:
+        p.complete("hei")
+    except AIError as exc:
+        assert "svarte ikke innen" in str(exc) and "mindre modell" in str(exc)
+    else:
+        raise AssertionError
 
 
 def test_web_category_flow(session, run_jobs, monkeypatch):
@@ -115,3 +161,22 @@ def test_web_category_flow(session, run_jobs, monkeypatch):
     assert tx.category.name == "Musikk"
     r = client.get("/transaksjoner?kategori=%d" % tx.category_id)
     assert "3 transaksjoner" in r.text
+
+
+def test_error_is_shown_on_page(session, run_jobs, monkeypatch):
+    from app import main
+    from tests.test_web import make_client
+
+    build_household(session, months=2)
+
+    class Down(FakeAI):
+        def complete(self, *a, **k):
+            raise AIError("Ollama (lokal) svarte ikke innen 600 sekunder (tidsavbrudd).")
+
+    monkeypatch.setattr(main, "build_provider", lambda config, *a, **k: Down())
+    client = make_client(session)
+    client.post("/innstillinger", data={"provider": "ollama", "model": "qwen", "ollama_url": "http://x"})
+    client.post("/kategorier/kjor")
+    r = client.get("/kategorier")
+    assert "AI-kategoriseringen feilet" in r.text and "svarte ikke innen 600 sekunder" in r.text
+    assert "Siste AI-kategorisering feilet" in client.get("/analyse").text

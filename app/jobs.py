@@ -5,13 +5,14 @@ siden viser fremdrift. Bare én jobb av hver type kjører om gangen.
 """
 from __future__ import annotations
 
+import logging
 import threading
-import traceback
 from datetime import datetime
 from typing import Callable
 
 from sqlalchemy.orm import Session
 
+log = logging.getLogger("myfinance.jobs")
 _lock = threading.Lock()
 _status: dict[str, dict] = {}
 
@@ -49,7 +50,7 @@ def start(name: str, work: Callable[[Session, Callable[[int, int, str], None]], 
             result = work(session, progress)
             _update(name, result=result, message="Ferdig")
         except Exception as exc:  # noqa: BLE001  (vises til brukeren)
-            traceback.print_exc()
+            log.exception("Jobben «%s» feilet", name)
             _update(name, error=str(exc) or exc.__class__.__name__, message="Feilet")
         finally:
             session.close()
