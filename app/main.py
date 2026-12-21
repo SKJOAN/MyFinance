@@ -28,6 +28,11 @@ PAGE_SIZE = 100
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    # Merk overføringer i data som fantes før denne funksjonen kom
+    from .db import SessionLocal
+
+    with SessionLocal() as session:
+        identify.mark_transfers(session)
     yield
 
 
@@ -61,6 +66,7 @@ def dashboard(request: Request, session: Session = Depends(get_session)):
             func.sum(case((Transaction.amount < 0, Transaction.amount), else_=0)).label("ut"),
             func.count().label("antall"),
         )
+        .where(Transaction.is_transfer.is_(False))
         .group_by("month")
         .order_by(month.desc())
         .limit(24)
@@ -68,8 +74,20 @@ def dashboard(request: Request, session: Session = Depends(get_session)):
     stats = session.execute(
         select(func.count(), func.min(Transaction.date), func.max(Transaction.date))
     ).one()
+    transfers = dict(
+        session.execute(
+            select(month, func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)))
+            .where(Transaction.is_transfer.is_(True))
+            .group_by(month)
+        ).all()
+    )
+    transfer_count, transfer_sum = session.execute(
+        select(func.count(), func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)))
+        .where(Transaction.is_transfer.is_(True))
+    ).one()
     chart = [
-        {"month": r.month, "inn": float(r.inn or 0), "ut": float(-(r.ut or 0)), "antall": r.antall}
+        {"month": r.month, "inn": float(r.inn or 0), "ut": float(-(r.ut or 0)), "antall": r.antall,
+         "overfort": float(transfers.get(r.month) or 0)}
         for r in reversed(rows)
     ]
     config = load_ai_config(session)
@@ -79,6 +97,9 @@ def dashboard(request: Request, session: Session = Depends(get_session)):
         {
             "months": rows,
             "chart": chart,
+            "transfers": transfers,
+            "transfer_count": transfer_count,
+            "transfer_sum": transfer_sum or 0,
             "count": stats[0],
             "first": stats[1],
             "last": stats[2],
@@ -116,6 +137,7 @@ async def import_upload(request: Request, session: Session = Depends(get_session
     ctx = {"results": results, "errors": errors}
     if results:
         ctx["identified"] = identify.assign_account_numbers(session)
+        identify.mark_transfers(session)
     if not files:
         ctx["error"] = "Ingen fil valgt."
     ctx.update(_import_context(session))
@@ -138,6 +160,7 @@ def _import_context(session: Session) -> dict:
 @app.post("/import/fordel")
 def import_distribute(session: Session = Depends(get_session)):
     changes = identify.distribute_batches(session)
+    identify.mark_transfers(session)
     if not changes:
         return _back("/import", "Fant ingen importer som kunne knyttes sikkert til et kontonummer.", error=True)
     return _back("/import", "Kontoer funnet: " + "; ".join(changes))
@@ -149,10 +172,15 @@ def transactions(
     q: str = "",
     fra: date | None = None,
     til: date | None = None,
+    overforinger: str = "vis",
     side: int = 1,
     session: Session = Depends(get_session),
 ):
     stmt = select(Transaction)
+    if overforinger == "skjul":
+        stmt = stmt.where(Transaction.is_transfer.is_(False))
+    elif overforinger == "bare":
+        stmt = stmt.where(Transaction.is_transfer.is_(True))
     if q:
         like = f"%{q}%"
         conditions = [Transaction.description.ilike(like), Transaction.to_account.ilike(like)]
@@ -170,7 +198,13 @@ def transactions(
         stmt = stmt.where(Transaction.date <= til)
 
     sub = stmt.subquery()
-    total, total_sum = session.execute(select(func.count(), func.sum(sub.c.amount))).one()
+    total, total_sum, transfer_sum = session.execute(
+        select(
+            func.count(),
+            func.sum(case((sub.c.is_transfer.is_(False), sub.c.amount), else_=0)),
+            func.sum(case((sub.c.is_transfer.is_(True), sub.c.amount), else_=0)),
+        )
+    ).one()
     side = max(side, 1)
     rows = session.scalars(
         stmt.order_by(Transaction.date.desc(), Transaction.id.desc())
@@ -190,6 +224,8 @@ def transactions(
             "side": side,
             "total": total,
             "total_sum": total_sum,
+            "transfer_sum": transfer_sum,
+            "overforinger": overforinger,
             "pages": max(1, -(-total // PAGE_SIZE)),
         },
     )
@@ -215,6 +251,7 @@ def import_move(batch_id: int, konto: str = Form(...), session: Session = Depend
         account, moved, removed = datamgmt.move_batch(session, batch_id, konto)
     except ValueError as exc:
         return _back("/import", str(exc), error=True)
+    identify.mark_transfers(session)
     msg = f"Flyttet {moved} transaksjoner til {account.name}."
     if removed:
         msg += f" {removed} fantes der fra før og ble fjernet som duplikater."
@@ -227,6 +264,7 @@ def import_delete(batch_id: int, session: Session = Depends(get_session)):
         count = datamgmt.delete_batch(session, batch_id)
     except ValueError as exc:
         return _back("/import", str(exc), error=True)
+    identify.mark_transfers(session)
     return _back("/import", f"Importen er slettet ({count} transaksjoner).")
 
 
@@ -236,6 +274,7 @@ def account_delete(account_id: int, session: Session = Depends(get_session)):
         count = datamgmt.delete_account(session, account_id)
     except ValueError as exc:
         return _back("/kontonumre", str(exc), error=True)
+    identify.mark_transfers(session)
     return _back("/kontonumre", f"Kontoen er slettet ({count} transaksjoner).")
 
 
@@ -279,6 +318,7 @@ async def data_restore(request: Request, session: Session = Depends(get_session)
     except (ValueError, KeyError) as exc:
         session.rollback()
         return _back("/data", f"Kunne ikke gjenopprette: {exc}", error=True)
+    identify.mark_transfers(session)
     return _back("/data", f"Gjenopprettet {result['transactions']} transaksjoner på {result['accounts']} kontoer.")
 
 
@@ -328,6 +368,7 @@ async def account_numbers_save(request: Request, session: Session = Depends(get_
         session.rollback()
         return templates.TemplateResponse(request, "accounts.html", _accounts_context(session, error=error), status_code=400)
     accounts.save_aliases(session, names)
+    identify.mark_transfers(session)
     return templates.TemplateResponse(request, "accounts.html", _accounts_context(session, saved=True))
 
 

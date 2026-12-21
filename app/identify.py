@@ -182,3 +182,45 @@ def validate_number(session: Session, account_id: int, raw: str) -> tuple[str | 
     if other:
         return None, f"Kontonummer {format_number(number)} er allerede satt på {other.name}."
     return number, None
+
+
+def mark_transfers(session: Session) -> int:
+    """Merker overføringer mellom egne kontoer, på begge sider. Returnerer antall merket.
+
+    En transaksjon er en overføring når
+    - den nevner kontonummeret til en av dine andre kontoer («Til:<nr>»), eller
+    - den nevner et kontonummer og et like stort motsatt beløp finnes på en annen av
+      dine kontoer innen én dag, og den kontoen har det nummeret eller ikke noe nummer ennå.
+    Motposten (innbetalingen på den andre kontoen) merkes også.
+    """
+    accounts = {a.id: a for a in session.scalars(select(Account))}
+    own = {a.account_number: a.id for a in accounts.values() if a.account_number}
+    txs = list(session.scalars(select(Transaction)))
+    by_amount_date: dict[tuple, list[Transaction]] = defaultdict(list)
+    for tx in txs:
+        by_amount_date[(tx.amount, tx.date)].append(tx)
+
+    transfer_ids: set[int] = set()
+    for tx in txs:
+        numbers = [n for n in numbers_in(tx) if n != accounts[tx.account_id].account_number]
+        if not numbers:
+            continue
+        own_target = next((own[n] for n in numbers if n in own), None)
+        if own_target is not None:
+            transfer_ids.add(tx.id)
+        # Finn motposten på en annen egen konto
+        for delta in sorted(range(-DATE_SLACK, DATE_SLACK + 1), key=abs):
+            candidates = [
+                o for o in by_amount_date.get((-tx.amount, tx.date + timedelta(days=delta)), [])
+                if o.account_id != tx.account_id and o.id not in transfer_ids
+                and (o.account_id == own_target
+                     or (own_target is None and accounts[o.account_id].account_number in (None, *numbers)))
+            ]
+            if candidates:
+                transfer_ids.update({tx.id, candidates[0].id})
+                break
+
+    for tx in txs:
+        tx.is_transfer = tx.id in transfer_ids
+    session.commit()
+    return len(transfer_ids)

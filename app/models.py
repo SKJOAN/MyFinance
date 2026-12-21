@@ -7,6 +7,7 @@ import datetime as dt
 from decimal import Decimal
 
 from sqlalchemy import (
+    Boolean,
     Date,
     DateTime,
     ForeignKey,
@@ -15,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -96,6 +98,10 @@ class Transaction(Base):
     from_account: Mapped[str | None] = mapped_column(String(50))
     dedupe_key: Mapped[str] = mapped_column(String(64))
     occurrence: Mapped[int] = mapped_column(Integer, default=1)
+
+    # Overføring mellom egne kontoer. Holdes utenfor inntekter og utgifter,
+    # ellers telles samme penger både som utgift på én konto og inntekt på en annen.
+    is_transfer: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     # Steg 2: AI-kategorisering
     category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), index=True)

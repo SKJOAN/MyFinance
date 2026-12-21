@@ -151,7 +151,7 @@ def export_transactions_csv(session: Session) -> str:
 
     out = io.StringIO()
     writer = csv.writer(out, delimiter=";")
-    writer.writerow(["Dato", "Konto", "Omtale", "Beløp", "Rentedato", "Til konto", "Fra konto", "Kontonavn", "Kategori"])
+    writer.writerow(["Dato", "Konto", "Omtale", "Beløp", "Rentedato", "Til konto", "Fra konto", "Kontonavn", "Kategori", "Overføring mellom egne kontoer"])
     rows = session.scalars(select(Transaction).order_by(Transaction.date, Transaction.id))
     for tx in rows:
         names = ", ".join(aliases[n] for n in numbers_in(tx) if n in aliases)
@@ -165,6 +165,7 @@ def export_transactions_csv(session: Session) -> str:
             tx.from_account or "",
             names,
             tx.category.name if tx.category else "",
+            "ja" if tx.is_transfer else "",
         ])
     # BOM slik at Excel leser æøå riktig
     return "\ufeff" + out.getvalue()

@@ -6,7 +6,9 @@
 {% else %}
   <p>{{ count }} transaksjoner fra {{ first|dato }} til {{ last|dato }}.</p>
   <h2>Inn og ut per måned</h2>
-  <p class="muted">Hold musen over en måned for detaljer. Klikk for å se transaksjonene.</p>
+  <p class="muted">Hold musen over en måned for detaljer. Klikk for å se transaksjonene.
+  {% if transfer_count %}Overføringer mellom egne kontoer er holdt utenfor, så penger som bare flyttes ikke telles som inntekt eller utgift
+  (<a href="/transaksjoner?overforinger=bare">{{ transfer_count }} poster, {{ transfer_sum|nok }} kr flyttet</a>).{% endif %}</p>
   <div class="chart-card">
     <div class="legend">
       <span><i class="swatch" style="background:var(--series-1)"></i>Inn</span>
@@ -17,7 +19,7 @@
   <details class="table-view">
     <summary>Vis som tabell</summary>
   <table>
-    <thead><tr><th>Måned</th><th class="num">Inn</th><th class="num">Ut</th><th class="num">Netto</th><th class="num">Antall</th></tr></thead>
+    <thead><tr><th>Måned</th><th class="num">Inn</th><th class="num">Ut</th><th class="num">Netto</th><th class="num">Antall</th><th class="num">Flyttet mellom egne kontoer</th></tr></thead>
     <tbody>
     {% for m in months %}
       <tr>
@@ -26,6 +28,7 @@
         <td class="num neg">{{ m.ut|nok }}</td>
         <td class="num {{ 'pos' if (m.inn + m.ut) >= 0 else 'neg' }}">{{ (m.inn + m.ut)|nok }}</td>
         <td class="num">{{ m.antall }}</td>
+        <td class="num muted">{{ transfers.get(m.month, 0)|nok }}</td>
       </tr>
     {% endfor %}
     </tbody>
