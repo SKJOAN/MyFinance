@@ -16,6 +16,7 @@ from .models import (
     AccountAlias,
     AppSetting,
     Budget,
+    DeletedDuplicate,
     Category,
     CategoryRule,
     ImportBatch,
@@ -89,6 +90,7 @@ def delete_account(session: Session, account_id: int) -> int:
         raise ValueError("Fant ikke kontoen.")
     count = session.execute(delete(Transaction).where(Transaction.account_id == account_id)).rowcount
     session.execute(delete(ImportBatch).where(ImportBatch.account_id == account_id))
+    session.execute(delete(DeletedDuplicate).where(DeletedDuplicate.account_id == account_id))
     session.delete(account)
     session.commit()
     return count or 0
@@ -96,6 +98,7 @@ def delete_account(session: Session, account_id: int) -> int:
 
 def delete_all(session: Session, include_settings: bool = False) -> None:
     session.execute(delete(Transaction))
+    session.execute(delete(DeletedDuplicate))
     session.execute(delete(ImportBatch))
     session.execute(delete(Account))
     session.execute(delete(AccountAlias))
@@ -119,6 +122,7 @@ def _delete_account_if_empty(session: Session, account_id: int) -> None:
     if not has_tx and not has_batch:
         account = session.get(Account, account_id)
         if account:
+            session.execute(delete(DeletedDuplicate).where(DeletedDuplicate.account_id == account_id))
             session.delete(account)
 
 

@@ -136,6 +136,19 @@ class ImportBatch(Base):
     account: Mapped[Account] = relationship()
 
 
+class DeletedDuplicate(Base):
+    """En post brukeren har slettet som duplikat. Importen hopper over den neste gang."""
+
+    __tablename__ = "deleted_duplicates"
+    __table_args__ = (UniqueConstraint("account_id", "dedupe_key", "occurrence", name="uq_deleted_dup"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    dedupe_key: Mapped[str] = mapped_column(String(64))
+    occurrence: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 class Transaction(Base):
     __tablename__ = "transactions"
     __table_args__ = (

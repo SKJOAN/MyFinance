@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .models import Account, ImportBatch, Transaction
+from .models import Account, DeletedDuplicate, ImportBatch, Transaction
 from .sparebank1 import FORMAT_CARD, parse_file
 
 
@@ -22,6 +22,7 @@ class ImportResult:
     account_name: str = ""
     new_account: bool = False
     file_format: str = "konto"
+    redirected_from: str = ""  # kontoen brukeren valgte, hvis fila allerede lå på en annen konto
 
 
 def get_or_create_account(session: Session, name: str) -> Account:
@@ -73,10 +74,35 @@ def match_account(session: Session, keys: list[tuple[str, int]]) -> Account | No
     return session.get(Account, counts.most_common(1)[0][0])
 
 
+def home_account(session: Session, keys: list[tuple[str, int]]) -> Account | None:
+    """Kontoen der en tydelig del av fila allerede finnes (minst 5 poster eller 30 %)."""
+    if not keys:
+        return None
+    key_set = set(keys)
+    counts: Counter[int] = Counter()
+    for account_id, key, occ in session.execute(
+        select(Transaction.account_id, Transaction.dedupe_key, Transaction.occurrence)
+    ):
+        if (key, occ) in key_set:
+            counts[account_id] += 1
+    if not counts:
+        return None
+    account_id, hits = counts.most_common(1)[0]
+    if hits >= min(5, len(keys)) or hits >= 0.3 * len(keys):
+        return session.get(Account, account_id)
+    return None
+
+
 def choose_account(
     session: Session, keys: list[tuple[str, int]], target: str, kind: str = "bank"
 ) -> tuple[Account, bool]:
     """target: "auto", "ny" eller id til en eksisterende konto. Returnerer (konto, ny_konto)."""
+    if target != "auto":
+        # Finnes fila allerede på en konto, er det en ny import av samme konto.
+        # Den legges der uansett valg, ellers blir alt dobbelt på en annen konto.
+        home = home_account(session, keys)
+        if home is not None and str(home.id) != target:
+            return home, False
     if target == "ny":
         return _new_account(session, kind), True
     if target.isdigit():
@@ -114,6 +140,12 @@ def import_csv(
         account, is_new = get_or_create_account(session, account_name), False
     else:
         account, is_new = choose_account(session, _keys(parsed), target, kind)
+    redirected_from = ""
+    if target not in ("auto", "ny") and str(account.id) != target:
+        chosen = session.get(Account, int(target)) if target.isdigit() else None
+        redirected_from = chosen.name if chosen else ""
+    elif target == "ny" and not is_new:
+        redirected_from = "Ny konto"
     if kind == "kredittkort" and not account.is_card:
         # Kortfil lagt på en konto uten transaksjoner fra før: kontoen er kortet
         has_tx = session.scalar(select(Transaction.id).where(Transaction.account_id == account.id).limit(1))
@@ -124,6 +156,14 @@ def import_csv(
         session.execute(
             select(Transaction.dedupe_key, Transaction.occurrence).where(
                 Transaction.account_id == account.id
+            )
+        ).all()
+    )
+    # Poster brukeren har slettet som duplikat skal ikke komme tilbake
+    existing |= set(
+        session.execute(
+            select(DeletedDuplicate.dedupe_key, DeletedDuplicate.occurrence).where(
+                DeletedDuplicate.account_id == account.id
             )
         ).all()
     )
@@ -160,5 +200,6 @@ def import_csv(
     batch.rows_skipped = len(parsed) - inserted
     session.commit()
     return ImportResult(
-        batch.id, len(parsed), inserted, batch.rows_skipped, filename, account.name, is_new, file_format
+        batch.id, len(parsed), inserted, batch.rows_skipped, filename, account.name, is_new, file_format,
+        redirected_from,
     )

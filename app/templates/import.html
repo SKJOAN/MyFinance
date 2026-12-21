@@ -2,7 +2,7 @@
 {% block title %}Importer CSV – MyFinance{% endblock %}
 {% block content %}
 <h1>Importer transaksjoner</h1>
-<p>Last opp en eller flere CSV-eksporter fra Sparebank 1, gjerne fra flere kontoer på en gang. Kredittkort-eksporten kjennes igjen automatisk og legges på en egen kredittkortkonto. Transaksjoner som allerede finnes blir hoppet over, så du kan trygt laste opp overlappende perioder. Navn på kontoer og kontonumre setter du etterpå under <a href="/kontonumre">Kontoer</a>.</p>
+<p>Last opp en eller flere CSV-eksporter fra Sparebank 1, gjerne fra flere kontoer på en gang. Kredittkort-eksporten kjennes igjen automatisk og legges på en egen kredittkortkonto. Transaksjoner som allerede finnes blir hoppet over, også om du velger feil konto, så du kan trygt laste opp overlappende perioder og de samme filene på nytt. Nesten like poster, for eksempel et kjøp som har fått ny dato fra banken, finner du under <a href="/duplikater">Mulige duplikater</a>. Navn på kontoer og kontonumre setter du etterpå under <a href="/kontonumre">Kontoer</a>.</p>
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if results or errors %}
@@ -10,8 +10,11 @@
   <strong>Resultat</strong>
   <ul>
   {% for r in results %}
-    <li class="ok">{{ r.filename }}: {{ r.inserted }} nye, {{ r.skipped }} fantes fra før → {{ r.account_name }}{% if r.file_format == "kredittkort" %} <span class="tag">kredittkort</span>{% endif %}{% if r.new_account %} <span class="muted">(ny konto, gi den navn under <a href="/kontonumre">Kontoer</a> når du vil)</span>{% endif %}</li>
+    <li class="ok">{{ r.filename }}: {{ r.inserted }} nye, {{ r.skipped }} fantes fra før → {{ r.account_name }}{% if r.file_format == "kredittkort" %} <span class="tag">kredittkort</span>{% endif %}{% if r.new_account %} <span class="muted">(ny konto, gi den navn under <a href="/kontonumre">Kontoer</a> når du vil)</span>{% endif %}{% if r.redirected_from %} <span class="muted">(fila fantes allerede på denne kontoen, så den ble lagt her i stedet for «{{ r.redirected_from }}»)</span>{% endif %}</li>
   {% endfor %}
+  {% if possible_duplicates %}
+    <li class="error">{{ possible_duplicates }} mulige duplikater: nesten like poster som banken kan ha endret mellom eksportene. <a href="/duplikater">Se gjennom dem</a>.</li>
+  {% endif %}
   {% for c in identified or [] %}
     <li>Kjent igjen: {{ c }}</li>
   {% endfor %}
