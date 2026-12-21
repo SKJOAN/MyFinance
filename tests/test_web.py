@@ -122,3 +122,9 @@ def test_auto_matches_account_by_overlap(session):
     r = client.post("/import", files=[("files", ("a2.csv", a2, "text/csv")), ("files", ("b2.csv", b2, "text/csv"))])
     assert "a2.csv: 1 nye, 1 fantes fra før → Brukskonto" in r.text
     assert "b2.csv: 1 nye, 1 fantes fra før → Konto 2" in r.text
+
+
+def test_version_shown(session):
+    client = make_client(session)
+    assert "versjon" in client.get("/import").text
+    assert "version" in client.get("/api/health").json()

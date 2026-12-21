@@ -18,6 +18,8 @@ class Settings:
     ollama_url: str = os.getenv("OLLAMA_URL", "http://host.docker.internal:11434").rstrip("/")
     ollama_model: str = os.getenv("OLLAMA_MODEL", "")
     default_account: str = os.getenv("DEFAULT_ACCOUNT", "Brukskonto")
+    version: str = os.getenv("APP_VERSION", "lokal")[:7]
+    branch: str = os.getenv("APP_BRANCH", "")
     max_upload_mb: int = int(os.getenv("MAX_UPLOAD_MB", "10"))
 
 

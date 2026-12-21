@@ -96,7 +96,30 @@ Databasen beholdes ved oppdatering.
    Vil du heller oppdatere produksjon manuelt, dropp `--profile autoupdate` og kjør
    `docker compose pull && docker compose up -d` når du vil.
 
-Kommandoene må kjøres fra mappen med `docker-compose.yml`. Etter en push til `develop`
+Kommandoene må kjøres fra mappen med `docker-compose.yml`.
+
+### Hvilken versjon kjører?
+
+Nederst på hver side står versjonen (commit) og branchen, f.eks. `versjon 1843d7d (develop)`.
+Sammenlign med siste commit på branchen i GitHub.
+
+### Feilsøking av automatisk oppdatering
+
+```bash
+# Kjører updater-tjenesten? (skal vise myfinance-dev-updater-1)
+docker compose -p myfinance-dev --env-file .env.dev --profile autoupdate ps
+
+# Hva gjør den? Feil om innlogging vises her
+docker logs --tail 30 myfinance-dev-updater-1
+
+# Oppdater manuelt
+docker compose -p myfinance-dev --env-file .env.dev pull app
+docker compose -p myfinance-dev --env-file .env.dev up -d app
+```
+
+Vanlige feil: `--profile autoupdate` ble ikke tatt med da miljøet ble startet (da finnes
+ingen updater), eller `docker login ghcr.io` mangler / ble gjort som en annen bruker enn
+den som kjører `docker compose` (f.eks. med og uten `sudo`). Etter en push til `develop`
 er dev-miljøet oppdatert etter ca. 3–4 minutter (bygging + inntil ett minutt venting).
 
 ## Utvikling lokalt
