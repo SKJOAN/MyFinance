@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Data – MyFinance{% endblock %}
+{% block content %}
+<h1>Data</h1>
+<p>Databasen har {{ counts.transaksjoner }} transaksjoner på {{ counts.kontoer }} kontoer fra {{ counts.importer }} importer.</p>
+
+<h2>Eksporter</h2>
+<div class="card">
+  <a class="button" href="/data/backup.json">Last ned backup (JSON)</a>
+  <a class="button secondary" href="/data/transaksjoner.csv">Last ned transaksjoner (CSV for Excel)</a>
+</div>
+<p class="muted">Backupen inneholder kontoer, navn på kontonumre, importer, transaksjoner og innstillinger, men ikke API-nøkler.</p>
+
+<h2>Gjenopprett fra backup</h2>
+<form method="post" action="/data/gjenopprett" enctype="multipart/form-data" class="card"
+      data-confirm="Alle data i appen erstattes med innholdet i backupen. Fortsette?">
+  <label>Backup-fil
+    <input type="file" name="fil" accept=".json,application/json" required>
+  </label>
+  <button type="submit">Gjenopprett</button>
+</form>
+<p class="muted">Erstatter alle data med innholdet i backupen. API-nøklene du har lagt inn beholdes.</p>
+
+<h2>Slett alle data</h2>
+<form method="post" action="/data/slett-alt" class="card danger-zone"
+      data-confirm="Slette alle transaksjoner, importer og kontoer? Dette kan ikke angres.">
+  <label>Skriv SLETT for å bekrefte
+    <input name="bekreft" autocomplete="off" required pattern="[Ss][Ll][Ee][Tt][Tt]">
+  </label>
+  <button type="submit" class="danger">Slett alt</button>
+</form>
+<p class="muted">Sletter transaksjoner, importer, kontoer og navn på kontonumre. AI-innstillingene beholdes. Ta gjerne en backup først.</p>
+{% endblock %}

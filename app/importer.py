@@ -77,12 +77,11 @@ def choose_account(session: Session, keys: list[tuple[str, int]], target: str) -
         account = session.get(Account, int(target))
         if account:
             return account, False
+    # Automatisk: kontoen fila overlapper med. Uten overlapp er det trolig en
+    # annen konto, så den får en egen konto som kan navngis eller flyttes etterpå.
     matched = match_account(session, keys)
     if matched:
         return matched, False
-    first = session.scalars(select(Account).order_by(Account.id)).first()
-    if first:
-        return first, False
     return _new_account(session), True
 
 

@@ -6,14 +6,14 @@ from decimal import Decimal
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from sqlalchemy import String, case, func, or_, select, text
 from sqlalchemy.orm import Session
 
-from . import accounts
+from . import accounts, datamgmt
 from .ai import PROVIDERS, AIError, build_provider, load_ai_config, save_ai_config
 from .config import settings
 from .db import get_session, init_db
@@ -182,6 +182,95 @@ def transactions(
 def health(session: Session = Depends(get_session)):
     session.execute(text("SELECT 1"))
     return {"status": "ok", "version": settings.version, "branch": settings.branch}
+
+
+# ---------- Flytte og slette ----------
+
+def _back(path: str, message: str, error: bool = False) -> RedirectResponse:
+    from urllib.parse import urlencode
+
+    return RedirectResponse(f"{path}?{urlencode({'feil' if error else 'melding': message})}", status_code=303)
+
+
+@app.post("/import/{batch_id}/flytt")
+def import_move(batch_id: int, konto: str = Form(...), session: Session = Depends(get_session)):
+    try:
+        account, moved, removed = datamgmt.move_batch(session, batch_id, konto)
+    except ValueError as exc:
+        return _back("/import", str(exc), error=True)
+    msg = f"Flyttet {moved} transaksjoner til {account.name}."
+    if removed:
+        msg += f" {removed} fantes der fra før og ble fjernet som duplikater."
+    return _back("/import", msg)
+
+
+@app.post("/import/{batch_id}/slett")
+def import_delete(batch_id: int, session: Session = Depends(get_session)):
+    try:
+        count = datamgmt.delete_batch(session, batch_id)
+    except ValueError as exc:
+        return _back("/import", str(exc), error=True)
+    return _back("/import", f"Importen er slettet ({count} transaksjoner).")
+
+
+@app.post("/kontoer/{account_id}/slett")
+def account_delete(account_id: int, session: Session = Depends(get_session)):
+    try:
+        count = datamgmt.delete_account(session, account_id)
+    except ValueError as exc:
+        return _back("/kontonumre", str(exc), error=True)
+    return _back("/kontonumre", f"Kontoen er slettet ({count} transaksjoner).")
+
+
+# ---------- Data: eksport, gjenoppretting og sletting ----------
+
+@app.get("/data", response_class=HTMLResponse)
+def data_page(request: Request, session: Session = Depends(get_session)):
+    counts = {
+        "transaksjoner": session.scalar(select(func.count()).select_from(Transaction)),
+        "kontoer": session.scalar(select(func.count()).select_from(Account)),
+        "importer": session.scalar(select(func.count()).select_from(ImportBatch)),
+    }
+    return templates.TemplateResponse(request, "data.html", {"counts": counts})
+
+
+@app.get("/data/backup.json")
+def data_backup(session: Session = Depends(get_session)):
+    import json
+
+    body = json.dumps(datamgmt.export_backup(session), ensure_ascii=False, indent=1)
+    name = f"myfinance-backup-{date.today().isoformat()}.json"
+    return Response(body, media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.get("/data/transaksjoner.csv")
+def data_csv(session: Session = Depends(get_session)):
+    name = f"myfinance-transaksjoner-{date.today().isoformat()}.csv"
+    return Response(datamgmt.export_transactions_csv(session), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.post("/data/gjenopprett")
+async def data_restore(request: Request, session: Session = Depends(get_session)):
+    form = await request.form()
+    upload = form.get("fil")
+    if not isinstance(upload, StarletteUploadFile) or not upload.filename:
+        return _back("/data", "Velg en backup-fil.", error=True)
+    try:
+        result = datamgmt.restore_backup(session, await upload.read())
+    except (ValueError, KeyError) as exc:
+        session.rollback()
+        return _back("/data", f"Kunne ikke gjenopprette: {exc}", error=True)
+    return _back("/data", f"Gjenopprettet {result['transactions']} transaksjoner på {result['accounts']} kontoer.")
+
+
+@app.post("/data/slett-alt")
+def data_delete_all(bekreft: str = Form(""), session: Session = Depends(get_session)):
+    if bekreft.strip().upper() != "SLETT":
+        return _back("/data", "Skriv SLETT for å bekrefte.", error=True)
+    datamgmt.delete_all(session)
+    return _back("/data", "Alle transaksjoner, importer og kontoer er slettet. AI-innstillingene er beholdt.")
 
 
 # ---------- Kontonumre ----------

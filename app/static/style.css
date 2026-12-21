@@ -45,3 +45,9 @@ tr:target { background:#fff7e0; }
 .result-list ul { margin:.3rem 0 0; padding-left:1.2rem; }
 select { font:inherit; padding:.35rem .5rem; border:1px solid var(--line); border-radius:6px; }
 footer { max-width:1100px; margin:2rem auto; padding:0 1.5rem; color:var(--muted); font-size:.8rem; }
+form.inline { display:inline; }
+button.danger, .danger { background:var(--neg); border-color:var(--neg); color:#fff; }
+button.small { padding:.2rem .6rem; font-size:.85rem; }
+a.button { display:inline-block; padding:.45rem .8rem; border-radius:6px; background:var(--accent); color:#fff; text-decoration:none; border:1px solid var(--accent); }
+a.button.secondary { background:var(--card); color:var(--accent); }
+.danger-zone { border-color:#f1c4c0; }

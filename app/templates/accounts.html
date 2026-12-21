@@ -11,10 +11,13 @@
 <h2>Dine kontoer</h2>
 <p>Kontoene du har importert transaksjoner til.</p>
 <table>
-  <thead><tr><th>Navn</th></tr></thead>
+  <thead><tr><th>Navn</th><th></th></tr></thead>
   <tbody>
   {% for a in own_accounts %}
-    <tr><td><input name="konto_{{ a.id }}" value="{{ a.name }}" maxlength="100" required aria-label="Navn på konto"></td></tr>
+    <tr>
+      <td><input name="konto_{{ a.id }}" value="{{ a.name }}" maxlength="100" required aria-label="Navn på konto"></td>
+      <td class="num"><button type="submit" class="danger small" form="slett-konto-{{ a.id }}">Slett konto</button></td>
+    </tr>
   {% endfor %}
   </tbody>
 </table>
@@ -43,4 +46,8 @@
 {% endif %}
   {% if own_accounts or usage %}<p><button type="submit">Lagre navn</button></p>{% endif %}
 </form>
+{% for a in own_accounts %}
+<form id="slett-konto-{{ a.id }}" method="post" action="/kontoer/{{ a.id }}/slett"
+      data-confirm="Slette kontoen «{{ a.name }}» med alle transaksjoner og importer? Dette kan ikke angres."></form>
+{% endfor %}
 {% endblock %}
