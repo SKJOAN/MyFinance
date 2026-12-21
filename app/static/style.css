@@ -36,3 +36,11 @@ button.secondary { background:var(--card); color:var(--accent); }
 .tag-empty { background:#f1f2f4; color:var(--muted); }
 .tag-empty:hover { color:var(--accent); }
 tr:target { background:#fff7e0; }
+.upload { flex-direction:column; align-items:stretch; }
+.dropzone { border:2px dashed var(--line); border-radius:8px; padding:1.5rem; text-align:center; color:var(--fg); font-size:.95rem; cursor:pointer; }
+.dropzone.over { border-color:var(--accent); background:#eef3fc; }
+.dropzone input { margin:.6rem auto 0; border:none; }
+.upload button { align-self:flex-start; }
+.result-list { flex-direction:column; align-items:stretch; margin-bottom:1rem; }
+.result-list ul { margin:.3rem 0 0; padding-left:1.2rem; }
+select { font:inherit; padding:.35rem .5rem; border:1px solid var(--line); border-radius:6px; }
