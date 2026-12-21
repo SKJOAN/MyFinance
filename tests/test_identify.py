@@ -84,3 +84,30 @@ def test_distribute_keeps_user_name_on_largest(session):
     nums = numbers(session)
     assert nums["11111111111"] == "Regningskonto"
     assert set(nums) == {"11111111111", "22222222222", "33333333333"}
+
+
+def test_transfers_between_own_accounts_are_not_income(session):
+    c = client(session)
+    c.post("/import", files=[("files", (n, d, "text/csv")) for n, d in (("a.csv", A), ("b.csv", B), ("c.csv", C))])
+    transfers = session.scalars(select(Transaction).where(Transaction.is_transfer.is_(True))).all()
+    # 6 overføringer, begge sider merket
+    assert len(transfers) == 12
+    assert sum(t.amount for t in transfers) == 0
+    normal = session.scalars(select(Transaction).where(Transaction.is_transfer.is_(False))).all()
+    assert sorted(t.description for t in normal) == ["Butikk", "Kafe"]
+
+    r = c.get("/")
+    # Graf og tabell viser bare ekte inn/ut: ingen inntekter, utgifter 99 + 45
+    assert '"inn": 0.0' in r.text
+    assert "12 poster" in r.text
+    r = c.get("/transaksjoner?overforinger=skjul")
+    assert "2 transaksjoner" in r.text and "-144,00" in r.text
+    r = c.get("/transaksjoner?overforinger=bare")
+    assert "12 transaksjoner" in r.text
+
+
+def test_transfer_to_unknown_external_account_is_expense(session):
+    c = client(session)
+    c.post("/import", files=[("files", ("a.csv", A, "text/csv"))])
+    # Bare én konto importert: ingen motpost, så ingenting regnes som overføring
+    assert not session.scalars(select(Transaction).where(Transaction.is_transfer.is_(True))).all()

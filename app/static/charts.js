@@ -41,7 +41,7 @@
       onHover: (evt, els) => { evt.native.target.style.cursor = els.length ? "pointer" : "default"; },
       onClick: (evt, els) => {
         if (!els.length) return;
-        window.location.href = "/transaksjoner?" + monthRange(data[els[0].index].month);
+        window.location.href = "/transaksjoner?overforinger=skjul&" + monthRange(data[els[0].index].month);
       },
       plugins: {
         legend: { display: false },
@@ -60,7 +60,10 @@
             footer: (items) => {
               const d = data[items[0].dataIndex];
               const net = d.inn - d.ut;
-              return [`Netto: ${net >= 0 ? "+" : ""}${nok2.format(net)} kr`, `${d.antall} transaksjoner · klikk for detaljer`];
+              const lines = [`Netto: ${net >= 0 ? "+" : ""}${nok2.format(net)} kr`];
+              if (d.overfort) lines.push(`Flyttet mellom egne kontoer: ${nok2.format(d.overfort)} kr (ikke med)`);
+              lines.push(`${d.antall} transaksjoner · klikk for detaljer`);
+              return lines;
             },
           },
         },

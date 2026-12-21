@@ -31,6 +31,7 @@ def get_session():
 # tabeller, så disse legges til her hvis de mangler (enkel migrering).
 ADDED_COLUMNS = [
     ("accounts", "account_number", "VARCHAR(11)"),
+    ("transactions", "is_transfer", "BOOLEAN NOT NULL DEFAULT FALSE"),
 ]
 
 
