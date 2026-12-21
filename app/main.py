@@ -13,7 +13,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from sqlalchemy import String, case, func, or_, select, text
 from sqlalchemy.orm import Session
 
-from . import accounts, analysis, categorize, datamgmt, duplicates, identify, jobs
+from . import accounts, ai_analysis, analysis, categorize, datamgmt, duplicates, identify, jobs, nightly, quality
 from .ai import PROVIDERS, AIError, build_provider, load_ai_config, save_ai_config
 from .config import settings
 from .db import get_session, init_db
@@ -34,6 +34,7 @@ async def lifespan(_app: FastAPI):
     with SessionLocal() as session:
         identify.mark_transfers(session)
         categorize.apply_rules(session)
+    nightly.start_scheduler(SessionLocal, _provider_for)
     yield
 
 
@@ -482,6 +483,8 @@ def _settings_context(session: Session, provider: str | None = None, **extra) ->
         "models": models,
         "models_error": models_error,
         "masked": {k: _mask(config.api_key_for(k)) for k in ("anthropic", "openai", "gemini")},
+        "natt": nightly.settings(session),
+        "natt_job": jobs.status(nightly.JOB),
         **extra,
     }
 
@@ -582,12 +585,18 @@ def _start_categorization(session: Session, only_if_pending: bool = False) -> bo
     return jobs.start("kategorisering", _categorization_work, **_job_args())
 
 
+def _provider_for(session: Session):
+    return build_provider(load_ai_config(session))
+
+
 @app.get("/kategorier", response_class=HTMLResponse)
-def categories_page(request: Request, q: str = "", session: Session = Depends(get_session)):
+def categories_page(request: Request, q: str = "", usikre: str = "", session: Session = Depends(get_session)):
     cats = session.scalars(select(Category).order_by(Category.name)).all()
-    rules_q = select(CategoryRule).order_by(CategoryRule.merchant)
+    rules_q = select(CategoryRule).order_by(CategoryRule.uncertain.desc(), CategoryRule.merchant)
     if q:
         rules_q = rules_q.where(CategoryRule.merchant.ilike(f"%{q.casefold()}%"))
+    if usikre:
+        rules_q = rules_q.where(CategoryRule.uncertain.is_(True))
     rules = session.scalars(rules_q.limit(300)).all()
     config = load_ai_config(session)
     return templates.TemplateResponse(request, "categories.html", {
@@ -595,6 +604,12 @@ def categories_page(request: Request, q: str = "", session: Session = Depends(ge
         "usage": categorize.category_usage(session),
         "rules": rules,
         "rule_count": session.scalar(select(func.count()).select_from(CategoryRule)),
+        "uncertain_count": session.scalar(select(func.count()).select_from(CategoryRule)
+                                          .where(CategoryRule.uncertain.is_(True))),
+        "unchecked_count": len(quality.unchecked_rules(session)),
+        "usikre": usikre,
+        "natt": nightly.settings(session),
+        "natt_job": jobs.status(nightly.JOB),
         "q": q,
         "summary": categorize.summary(session),
         "pending": len(categorize.pending_merchants(session)),
@@ -632,6 +647,33 @@ def category_create(navn: str = Form(...), type: str = Form("variabel"), session
 def categories_reset(session: Session = Depends(get_session)):
     count = categorize.reset_ai(session)
     return _back("/kategorier", f"Fjernet {count} kategoriseringer gjort av AI-en. Dine egne rettinger er beholdt.")
+
+
+def _quality_work(session: Session, progress) -> dict:
+    result = quality.quality_check(session, _provider_for(session), progress)
+    return {"merchants": result["checked"], "done": result["checked"], "changed": result["changed"],
+            "uncertain": result["uncertain"], "merged": result.get("merged", []), "errors": result["errors"],
+            "kind": "kvalitet"}
+
+
+@app.post("/kategorier/kvalitet")
+def categories_quality(session: Session = Depends(get_session)):
+    if not load_ai_config(session).is_configured:
+        return _back("/kategorier", "Velg AI-leverandør og modell under Innstillinger først.", error=True)
+    if not jobs.start("kategorisering", _quality_work, **_job_args()):
+        return _back("/kategorier", "AI-en jobber allerede med kategoriene.")
+    return _back("/kategorier", "Kvalitetssikringen er startet.")
+
+
+@app.post("/kategorier/regel/ok")
+def category_rule_ok(mottaker: str = Form(...), session: Session = Depends(get_session)):
+    rule = session.get(CategoryRule, mottaker)
+    if rule:
+        rule.source, rule.checked, rule.uncertain, rule.note = "manual", True, False, None
+        session.commit()
+    return _back("/kategorier?usikre=1" if session.scalar(
+        select(func.count()).select_from(CategoryRule).where(CategoryRule.uncertain.is_(True))) else "/kategorier",
+        f"«{categorize.display_merchant(mottaker)}» er godkjent.")
 
 
 @app.post("/kategorier/regel")
@@ -698,43 +740,13 @@ def transaction_category(tx_id: int, kategori: str = Form(""), ny_kategori: str 
 
 # ---------- Analyse ----------
 
-AI_TEXT_KEY = "analyse.ai_tekst"
-AI_META_KEY = "analyse.ai_meta"
-
-
-def _analysis_bundle(session: Session) -> dict:
-    data = analysis.load(session)
-    stats = analysis.category_stats(data)
-    recurrings = analysis.recurring(data)
-    tip_list = analysis.tips(data, recurrings, stats)
-    budget = analysis.budget_proposal(session, data)
-    return {"data": data, "stats": stats, "recurring": recurrings, "tips": tip_list, "budget": budget}
+AI_TEXT_KEY = ai_analysis.AI_TEXT_KEY
+AI_META_KEY = ai_analysis.AI_META_KEY
+_analysis_bundle = ai_analysis.bundle
 
 
 def _ai_analysis_work(session: Session, progress) -> dict:
-    import json
-
-    config = load_ai_config(session)
-    provider = build_provider(config)
-    progress(0, 1, f"Spør {PROVIDERS[config.provider].label} ({config.model}) …")
-    b = _analysis_bundle(session)
-    if not b["data"].rows:
-        raise AIError("Ingen transaksjoner å analysere.")
-    answer = provider.complete(
-        analysis.ai_prompt(b["data"], b["stats"], b["recurring"], b["tips"], b["budget"]),
-        system="Du er en nøktern norsk privatøkonom. Du svarer på norsk bokmål.",
-    )
-    meta = {"model": config.model, "provider": PROVIDERS[config.provider].label,
-            "at": date.today().strftime("%d.%m.%Y")}
-    for key, value in ((AI_TEXT_KEY, answer.strip()), (AI_META_KEY, json.dumps(meta, ensure_ascii=False))):
-        row = session.get(AppSetting, key)
-        if row:
-            row.value = value
-        else:
-            session.add(AppSetting(key=key, value=value))
-    session.commit()
-    progress(1, 1, "Ferdig")
-    return {"chars": len(answer)}
+    return ai_analysis.run(session, progress, build_provider(load_ai_config(session)))
 
 
 @app.get("/analyse", response_class=HTMLResponse)
@@ -808,3 +820,27 @@ def budget_use_proposal(session: Session = Depends(get_session)):
     analysis.save_budget(session, {line.id: str(line.proposal) for line in proposal["lines"]
                                    if line.id is not None and line.proposal})
     return _back("/budsjett", "Budsjettforslaget er tatt i bruk. Du kan justere beløpene under.")
+
+
+# ---------- Kveldsjobb ----------
+
+@app.post("/innstillinger/natt")
+def nightly_save(aktiv: str = Form(""), tid: str = Form(nightly.DEFAULT_TIME), session: Session = Depends(get_session)):
+    error = nightly.save_settings(session, aktiv == "1", tid)
+    if error:
+        return _back("/innstillinger", error, error=True)
+    return _back("/innstillinger", "Kveldsjobben er lagret." if aktiv == "1" else "Kveldsjobben er slått av.")
+
+
+@app.post("/natt/kjor")
+def nightly_run_now(session: Session = Depends(get_session)):
+    if not load_ai_config(session).is_configured:
+        return _back("/innstillinger", "Velg AI-leverandør og modell først.", error=True)
+    if not nightly.start_job(session, _provider_for, **_job_args()):
+        return _back("/innstillinger", "AI-en jobber allerede. Prøv igjen når den er ferdig.", error=True)
+    return _back("/innstillinger", "Kveldsjobben er startet nå.")
+
+
+@app.get("/api/natt/status")
+def nightly_status(session: Session = Depends(get_session)):
+    return JSONResponse({**nightly.settings(session), "job": jobs.status(nightly.JOB)})

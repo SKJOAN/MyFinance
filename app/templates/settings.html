@@ -66,4 +66,28 @@
     <button type="submit" class="secondary" onclick="document.getElementById('handling').value='hent'">Hent modeller</button>
   </div>
 </form>
+
+<h2 id="natt">Kveldsjobb</h2>
+<form method="post" action="/innstillinger/natt" class="settings">
+  <fieldset>
+    <legend>Kjør AI-en automatisk hver kveld</legend>
+    <p class="muted">Appen kategoriserer nye mottakere, kvalitetssikrer kategoriene og lager en ny AI-vurdering, så alt er ferdig om morgenen.
+      Hvert steg kjøres bare når det er noe nytt. Tiden er norsk tid.</p>
+    <label class="check"><input type="checkbox" name="aktiv" value="1" {% if natt.enabled %}checked{% endif %}> Slått på</label>
+    <label>Klokkeslett <input type="time" name="tid" value="{{ natt.time }}" style="max-width:9rem"></label>
+    <div class="row">
+      <button type="submit">Lagre</button>
+      <button type="submit" class="secondary" formaction="/natt/kjor" {% if natt_job.running %}disabled{% endif %}>Kjør nå</button>
+    </div>
+    {% if natt_job.running %}<p class="muted">Kjører nå: {{ natt_job.message }}</p>{% endif %}
+    {% if natt.result %}
+      <div class="{{ 'error-box' if natt.result.errors else 'notice' }}">
+        <strong>Siste kjøring {{ natt.result.started }}{% if natt.result.finished %}–{{ natt.result.finished }}{% endif %}</strong>
+        <ul>{% for step in natt.result.steps %}<li>{{ step }}</li>{% endfor %}</ul>
+        {% if natt.result.errors %}<p><strong>Feil:</strong></p><ul>{% for e in natt.result.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+      </div>
+    {% elif natt_job.error %}<p class="error">Siste kjøring feilet: {{ natt_job.error }}</p>
+    {% else %}<p class="muted">Har ikke kjørt ennå.</p>{% endif %}
+  </fieldset>
+</form>
 {% endblock %}

@@ -13,12 +13,16 @@ Overføringer mellom egne kontoer får ingen kategori.</p>
     <div class="progress" {% if not job.running %}hidden{% endif %}><div class="bar" style="width:{{ (100 * job.done / job.total) if job.total else 3 }}%"></div></div>
     <div class="muted small-text" id="cat-message">
       {%- if job.running %}{{ job.message }}
+      {%- elif job.result and job.result.kind == 'kvalitet' %}Kvalitetssikret {{ job.result.done }} mottakere {{ job.finished_at|replace('T', ' ') }}: {{ job.result.changed }} rettet, {{ job.result.uncertain }} flagget som usikre{% if job.result.merged %}, slått sammen {{ job.result.merged|join(', ') }}{% endif %}.
       {%- elif job.result %}Sist kjørt {{ job.finished_at|replace('T', ' ') }}: {{ job.result.done }} av {{ job.result.merchants }} mottakere fikk kategori.
-      {%- endif %}</div>
+      {%- endif %}
+      {%- if natt.enabled %} Kveldsjobben kjører hver kveld kl. {{ natt.time }}{% if natt.result %} (sist {{ natt.result.started }}){% endif %}. <a href="/innstillinger#natt">Endre</a>{% endif %}</div>
   </div>
   <div class="row">
   {% if ai.model %}
     <form method="post" action="/kategorier/kjor"><button type="submit" {% if job.running %}disabled{% endif %}>Kategoriser med AI</button></form>
+    <form method="post" action="/kategorier/kvalitet"><button type="submit" class="secondary" {% if job.running %}disabled{% endif %}
+      title="AI-en kontrollerer kategoriene den har satt, retter feil, flagger usikre og slår sammen overlappende kategorier">Kvalitetssikre{% if unchecked_count %} ({{ unchecked_count }}){% endif %}</button></form>
     <form method="post" action="/kategorier/nullstill" data-confirm="Fjerne alt AI-en har kategorisert og starte på nytt? Dine egne rettinger beholdes.">
       <button type="submit" class="secondary">Nullstill AI-kategorier</button></form>
   {% else %}
@@ -78,9 +82,14 @@ Overføringer mellom egne kontoer får ingen kategori.</p>
 </form>
 
 <h2>Mottakere</h2>
+{% if uncertain_count %}
+<p class="notice">⚠ {{ uncertain_count }} mottakere er flagget som usikre av kvalitetssikringen.
+  {% if usikre %}<a href="/kategorier">Vis alle</a>{% else %}<a href="/kategorier?usikre=1">Vis bare de usikre</a>{% endif %}.
+  Velg riktig kategori, eller trykk «Riktig» hvis den er riktig.</p>
+{% endif %}
 <p class="muted">Hver mottaker har én kategori ({{ rule_count }} totalt).</p>
 <form method="get" class="filters"><input name="q" value="{{ q }}" placeholder="Søk etter mottaker"><button type="submit">Søk</button>
-  {% if q %}<a href="/kategorier">Nullstill</a>{% endif %}</form>
+  {% if q or usikre %}<a href="/kategorier">Nullstill</a>{% endif %}</form>
 <table>
   <thead><tr><th>Mottaker</th><th>Retning</th><th>Kategori</th><th>Satt av</th></tr></thead>
   <tbody>
@@ -97,7 +106,14 @@ Overføringer mellom egne kontoer får ingen kategori.</p>
           </select>
         </form>
       </td>
-      <td class="muted">{{ 'AI' if r.source == 'ai' else 'Deg' }}</td>
+      <td>
+        {%- if r.source != 'ai' %}<span class="muted">Deg</span>
+        {%- elif r.uncertain %}<span class="tag tag-warn">⚠ Usikker</span>
+          <form method="post" action="/kategorier/regel/ok" class="inline"><input type="hidden" name="mottaker" value="{{ r.merchant }}"><button type="submit" class="secondary small">Riktig</button></form>
+        {%- elif r.checked %}<span class="muted" title="Kontrollert av kvalitetssikringen">AI ✓</span>
+        {%- else %}<span class="muted" title="Ikke kvalitetssikret ennå">AI</span>{% endif %}
+        {%- if r.note %}<div class="muted small-text">{{ r.note }}</div>{% endif %}
+      </td>
     </tr>
   {% else %}
     <tr><td colspan="4" class="muted">Ingen mottakere kategorisert ennå.</td></tr>

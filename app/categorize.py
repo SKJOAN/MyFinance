@@ -121,10 +121,13 @@ def get_or_create_category(session: Session, name: str, kind: str | None = None,
 
 def set_rule(session: Session, key: str, category: Category, source: str) -> None:
     rule = session.get(CategoryRule, key)
+    manual = source == "manual"
     if rule is None:
-        session.add(CategoryRule(merchant=key, category_id=category.id, source=source))
-    elif source == "manual" or rule.source != "manual":
+        session.add(CategoryRule(merchant=key, category_id=category.id, source=source, checked=manual))
+    elif manual or rule.source != "manual":
         rule.category_id, rule.source = category.id, source
+        # Ny kategori fra AI-en må kontrolleres på nytt. Brukerens valg regnes som kontrollert.
+        rule.checked, rule.uncertain, rule.note = manual, False, None
 
 
 def set_transaction_category(session: Session, tx: Transaction, category: Category | None, scope: str = "alle") -> int:
