@@ -13,6 +13,7 @@ Overføringer mellom egne kontoer får ingen kategori.</p>
     <div class="progress" {% if not job.running %}hidden{% endif %}><div class="bar" style="width:{{ (100 * job.done / job.total) if job.total else 3 }}%"></div></div>
     <div class="muted small-text" id="cat-message">
       {%- if job.running %}{{ job.message }}
+      {%- elif job.result and job.result.kind == 'generell' %}{% if job.result.merged %}Samlet {{ job.result.merged|length }} smale kategorier i brede: {{ job.result.merged[:12]|join(', ') }}{% if job.result.merged|length > 12 %} …{% endif %}.{% else %}Fant ingen kategorier som burde slås sammen.{% endif %}{% if job.result.kept %} Beholdt: {{ job.result.kept|join(', ') }}.{% endif %}
       {%- elif job.result and job.result.kind == 'kvalitet' %}Kvalitetssikret {{ job.result.done }} mottakere {{ job.finished_at|replace('T', ' ') }}: {{ job.result.changed }} rettet, {{ job.result.uncertain }} flagget som usikre{% if job.result.merged %}, slått sammen {{ job.result.merged|join(', ') }}{% endif %}.
       {%- elif job.result %}Sist kjørt {{ job.finished_at|replace('T', ' ') }}: {{ job.result.done }} av {{ job.result.merchants }} mottakere fikk kategori.
       {%- endif %}
@@ -21,6 +22,8 @@ Overføringer mellom egne kontoer får ingen kategori.</p>
   <div class="row">
   {% if ai.model %}
     <form method="post" action="/kategorier/kjor"><button type="submit" {% if job.running %}disabled{% endif %}>Kategoriser med AI</button></form>
+    <form method="post" action="/kategorier/generelle"><button type="submit" class="secondary" {% if job.running %}disabled{% endif %}
+      title="Samler smale kategorier laget av AI-en i brede kategorier som Dagligvarer, Restaurant og takeaway, Klær og sko og Transport">Gjør kategoriene generelle{% if specific_count %} ({{ specific_count }}){% endif %}</button></form>
     <form method="post" action="/kategorier/kvalitet"><button type="submit" class="secondary" {% if job.running %}disabled{% endif %}
       title="AI-en kontrollerer kategoriene den har satt, retter feil, flagger usikre og slår sammen overlappende kategorier">Kvalitetssikre{% if unchecked_count %} ({{ unchecked_count }}){% endif %}</button></form>
     <form method="post" action="/kategorier/nullstill" data-confirm="Fjerne alt AI-en har kategorisert og starte på nytt? Dine egne rettinger beholdes.">

@@ -33,6 +33,34 @@ KINDS = {
 }
 BATCH_SIZE = 20
 
+# Brede kategorier AI-en skal bruke. Mange poster samles under hver, slik at budsjettet
+# blir oversiktlig. Strøm, forsikring, lån og abonnementer er egne fordi appen sjekker
+# om man betaler for mye på disse områdene.
+STANDARD_CATEGORIES: dict[str, tuple[str, str]] = {
+    "Dagligvarer": ("variabel", "matbutikker som Rema, Kiwi, Coop, Meny, Bunnpris"),
+    "Restaurant og takeaway": ("variabel", "restaurant, kafé, gatekjøkken, Foodora, Wolt, bar"),
+    "Butikk og netthandel": ("variabel", "varehus, elektronikk, interiør, nettbutikker, Clas Ohlson, Jula, Amazon"),
+    "Klær og sko": ("variabel", "klesbutikker, sko, sport og mote"),
+    "Transport": ("variabel", "kollektiv, taxi, bompenger, parkering, ferje"),
+    "Bil": ("variabel", "drivstoff, lading, verksted, dekk, bilvask"),
+    "Bolig": ("fast", "husleie, felleskostnader, kommunale avgifter, vedlikehold, byggevarer"),
+    "Strøm": ("fast", "strømselskap og nettleie"),
+    "Forsikring": ("fast", "alle forsikringer"),
+    "Lån og kreditt": ("fast", "boliglån, billån, forbrukslån, kredittkort, renter"),
+    "Abonnementer": ("fast", "strømmetjenester, apper, aviser, treningssenter, medlemskap"),
+    "Mobil og internett": ("fast", "mobilabonnement, bredbånd, TV-pakke"),
+    "Helse": ("variabel", "apotek, lege, tannlege, optiker, frisør og velvære"),
+    "Barn": ("variabel", "barnehage, SFO, aktiviteter og utstyr til barn"),
+    "Fritid og hobby": ("variabel", "kino, konserter, sport, hobby, bøker, spill"),
+    "Reise": ("variabel", "fly, hotell, ferie, valuta"),
+    "Gaver og veldedighet": ("variabel", "gaver, innsamlinger, Vipps-gaver"),
+    "Gebyrer": ("variabel", "bankgebyr, purring, fakturagebyr"),
+    "Annet": ("variabel", "det som ikke passer noe annet sted"),
+    "Lønn": ("inntekt", "lønn og feriepenger"),
+    "Andre inntekter": ("inntekt", "NAV, refusjoner, salg, Vipps fra andre, renteinntekter"),
+    "Sparing": ("sparing", "fond, aksjer, sparekonto i andre banker"),
+}
+
 # Ord og mønstre i Sparebank 1-omtaler som ikke sier noe om mottakeren
 _NOISE = [
     r"\*\d{3,}",                          # kortnummer *1234
@@ -265,29 +293,31 @@ def build_prompt(categories: list[Category], batch: list[Merchant]) -> str:
             f'{i}. mottaker "{display_merchant(m.key)}" | retning: {direction} | {m.count} poster | '
             f"typisk {m.typical} kr | eksempel: " + " / ".join(f'"{e}"' for e in m.examples)
         )
+    standard = "\n".join(f"- {name} ({kind}): {hint}" for name, (kind, hint) in STANDARD_CATEGORIES.items())
+    own = [c for c in categories if c.created_by == "manual" and c.name not in STANDARD_CATEGORIES]
+    own_text = "\n".join(f"- {c.name} ({c.kind})" for c in own) or "ingen"
     return f"""Sorter mottakerne under i kategorier for et husholdningsbudsjett i Norge.
 
-Eksisterende kategorier (bruk disse når de passer, med nøyaktig samme navn):
-{json.dumps(existing, ensure_ascii=False) if existing else "ingen ennå"}
+Kategoriene skal være brede, slik at mange poster samles i hver kategori. Bruk disse:
+{standard}
+
+Kategorier brukeren har laget selv (bruk dem når de passer):
+{own_text}
 
 Regler:
-- Lag en ny kategori bare når ingen eksisterende passer. Bruk korte norske navn, og hold
-  det totale antallet rundt 15 til 25 kategorier.
-- Gode kategorier er for eksempel: Dagligvarer, Restaurant og kafé, Strøm, Bolig, Forsikring,
-  Lån og kreditt, Abonnementer, Mobil og internett, Transport, Bil, Helse, Barn, Klær,
-  Fritid, Reise, Gaver og veldedighet, Gebyrer, Lønn, Andre inntekter, Sparing.
-- Strøm, forsikring, lån/kreditt og abonnementer skal ha egne kategorier med de navnene,
-  fordi appen sjekker om husstanden betaler for mye på disse områdene.
-- type er én av: "inntekt", "fast" (faste regninger, abonnementer, lån, forsikring, strøm),
-  "variabel" (mat, shopping, fritid) eller "sparing" (fond, aksjer, sparekonto hos andre).
-- Penger inn er nesten alltid "inntekt" (lønn, NAV, refusjoner, Vipps fra andre).
+- Bruk alltid en av kategoriene over, med nøyaktig samme navn. Lag aldri en kategori som er
+  oppkalt etter en butikk, et firma eller en person, og aldri smale kategorier som «Kaffe» eller «Pizza».
+- Bare hvis en bred gruppe virkelig mangler (for eksempel «Dyr»), kan du lage én ny bred kategori.
+  Er du i tvil, bruk «Annet».
+- Penger inn er nesten alltid «Lønn» eller «Andre inntekter».
+- type er én av: "inntekt", "fast", "variabel" eller "sparing".
 
 Mottakere:
 {chr(10).join(lines)}
 
 Svar med JSON på formen:
-{{"kategorier": [{{"navn": "Dagligvarer", "type": "variabel"}}], "mottakere": {{"1": "Dagligvarer", "2": "Strøm"}}}}
-der "kategorier" lister alle kategoriene du bruker, og "mottakere" gir kategorien til hver mottaker etter nummer."""
+{{"kategorier": [{{"navn": "Dagligvarer", "type": "variabel"}}], "mottakere": {{"1": "Dagligvarer", "2": "Restaurant og takeaway"}}}}
+der "kategorier" lister kategoriene du bruker, og "mottakere" gir kategorien til hver mottaker etter nummer."""
 
 
 def parse_json(text: str) -> dict:
@@ -341,7 +371,8 @@ def categorize_batch(session: Session, provider: AIProvider, batch: list[Merchan
             name = name.get("kategori") or name.get("navn")
         if not isinstance(name, str) or not name.strip():
             continue
-        kind = kinds.get(name.strip().casefold())
+        std = next((v for k, v in STANDARD_CATEGORIES.items() if k.casefold() == name.strip().casefold()), None)
+        kind = std[0] if std else kinds.get(name.strip().casefold())
         if kind not in KINDS:
             kind = "inntekt" if merchant.key.startswith("inn:") else "variabel"
         try:

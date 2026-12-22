@@ -607,6 +607,7 @@ def categories_page(request: Request, q: str = "", usikre: str = "", session: Se
         "uncertain_count": session.scalar(select(func.count()).select_from(CategoryRule)
                                           .where(CategoryRule.uncertain.is_(True))),
         "unchecked_count": len(quality.unchecked_rules(session)),
+        "specific_count": len(quality.specific_categories(session)),
         "usikre": usikre,
         "natt": nightly.settings(session),
         "natt_job": jobs.status(nightly.JOB),
@@ -663,6 +664,21 @@ def categories_quality(session: Session = Depends(get_session)):
     if not jobs.start("kategorisering", _quality_work, **_job_args()):
         return _back("/kategorier", "AI-en jobber allerede med kategoriene.")
     return _back("/kategorier", "Kvalitetssikringen er startet.")
+
+
+def _generalize_work(session: Session, progress) -> dict:
+    result = quality.generalize(session, _provider_for(session), progress)
+    return {"merchants": 0, "done": len(result["merged"]), "merged": result["merged"], "kept": result["kept"],
+            "errors": result["errors"], "kind": "generell"}
+
+
+@app.post("/kategorier/generelle")
+def categories_generalize(session: Session = Depends(get_session)):
+    if not load_ai_config(session).is_configured:
+        return _back("/kategorier", "Velg AI-leverandør og modell under Innstillinger først.", error=True)
+    if not jobs.start("kategorisering", _generalize_work, **_job_args()):
+        return _back("/kategorier", "AI-en jobber allerede med kategoriene.")
+    return _back("/kategorier", "AI-en samler nå de smale kategoriene i brede.")
 
 
 @app.post("/kategorier/regel/ok")
