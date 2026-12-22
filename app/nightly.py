@@ -103,6 +103,13 @@ def run(session: Session, progress, provider_factory: ProviderFactory) -> dict:
     else:
         result["steps"].append("Ingen nye mottakere å kategorisere.")
 
+    if quality.specific_categories(session, include_kept=False):
+        g = quality.generalize(session, provider, progress, only_new=True)
+        if g["merged"]:
+            result["steps"].append(f"Samlet {len(g['merged'])} smale kategorier i brede: " + ", ".join(g["merged"][:10])
+                                   + (" …" if len(g["merged"]) > 10 else "") + ".")
+        result["errors"] += g["errors"]
+
     if quality.unchecked_rules(session):
         q = quality.quality_check(session, provider, progress)
         text = f"Kvalitetssikret {q['checked']} mottakere: {q['changed']} rettet, {q['uncertain']} flagget som usikre."

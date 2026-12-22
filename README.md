@@ -83,6 +83,10 @@ utenom den anonymiserte testfilen i `tests/fixtures/`.
 - **Budsjett** foreslår et månedsbudsjett per kategori, og viser forbruket denne måneden
   mot budsjettet.
 
+- **Brede kategorier:** AI-en bruker en fast liste med brede kategorier (Dagligvarer,
+  Restaurant og takeaway, Butikk og netthandel, Klær og sko, Transport, Bil, Bolig, Strøm,
+  Forsikring, Lån og kreditt, Abonnementer osv.). «Gjør kategoriene generelle» under
+  Kategorier samler smale kategorier i de brede. Kveldsjobben gjør det samme for nye.
 - **Kvalitetssikring:** AI-en kontrollerer kategoriene den har satt på nytt, med hele
   kategorilisten for øye. Feil rettes, usikre mottakere flagges (se «Usikker» under
   Kategorier), og overlappende kategorier slås sammen. Det du har rettet selv, røres aldri.
